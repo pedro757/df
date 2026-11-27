@@ -1,4 +1,4 @@
-// What the Subagents tab lists. The family tree, agent and title follow OpenCode 2.3.0's own Subagents tab
+// What the Subagents tab lists. The family tree, agent and title follow OpenCode's own Subagents tab
 // (packages/tui/src/routes/session/composer/subagents-tab.tsx and util/session.ts); the model column is new.
 
 export interface ModelRef {
@@ -14,6 +14,27 @@ export interface FamilySession {
   readonly agent?: string
   readonly model?: ModelRef
   readonly time: { readonly created: number }
+}
+
+type OwnedJob = { readonly id: string; readonly sessionID: string } & (
+  | { readonly kind: "subagent"; readonly childSessionID: string }
+  | { readonly kind: "shell" | "codemode" | "image" | "video" }
+)
+
+/** A subagent job belongs to the child it runs, not its caller. Other jobs belong to their owning session. */
+export function subagentJobIDs(jobs: readonly OwnedJob[], sessionID: string, parentOf: (id: string) => string | undefined) {
+  return jobs
+    .filter((job) => {
+      const seen = new Set<string>()
+      let id: string | undefined = job.kind === "subagent" ? job.childSessionID : job.sessionID
+      while (id && !seen.has(id)) {
+        if (id === sessionID) return true
+        seen.add(id)
+        id = parentOf(id) ?? (job.kind === "subagent" && id === job.childSessionID ? job.sessionID : undefined)
+      }
+      return false
+    })
+    .map((job) => job.id)
 }
 
 /** Every descendant of `sessionID`'s root, depth first, with the tree prefix OpenCode draws (`├─ `, `└─ `). */

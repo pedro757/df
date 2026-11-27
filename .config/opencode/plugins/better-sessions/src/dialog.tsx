@@ -17,7 +17,7 @@ import {
   Switch,
   untrack,
 } from "solid-js"
-import { readCliConfig, readHostAllProjects, type Options } from "./config"
+import { readCliConfig, readHostAllProjects, usesNewDesigns, type Options } from "./config"
 import type { Inbox } from "./inbox"
 import {
   compareActive,
@@ -684,6 +684,8 @@ export function InboxDialog(props: { inbox: Inbox; options: Options; start?: Dia
       <Match when={view().type === "list"}>
         <Select<string>
           title="Sessions"
+          searchInTitle
+          focusCurrent={false}
           titleView={
             <box flexDirection="row">
               <text fg={theme().text.base} attributes={TextAttributes.BOLD}>
@@ -695,6 +697,11 @@ export function InboxDialog(props: { inbox: Inbox; options: Options; start?: Dia
             </box>
           }
           headerExtra={tabsView()}
+          placeholder={
+            usesNewDesigns(config, context.app.version) && !allProjects() && currentProjectName()
+              ? `Search sessions in ${currentProjectName()}`
+              : "Search sessions"
+          }
           reservedRows={3}
           initialFilter={filter()}
           options={options()}

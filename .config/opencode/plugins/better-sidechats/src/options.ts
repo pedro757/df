@@ -15,6 +15,7 @@ export interface Keybinds {
   /** In a session: open the composer on a tab, or close it when that tab is showing. */
   readonly openSubagents: string
   readonly openShell: string
+  readonly openScripts: string
   readonly openTerminals: string
   readonly openSidechats: string
   /** In the composer: previous and next tab, like ← and →. Comma-separated for several keys. */
@@ -67,6 +68,7 @@ const defaults: Options = {
     openComposer: "none",
     openSubagents: "none",
     openShell: "ctrl+.",
+    openScripts: "none",
     openTerminals: "ctrl+t",
     openSidechats: "ctrl+b",
     composerLeft: "shift+tab",

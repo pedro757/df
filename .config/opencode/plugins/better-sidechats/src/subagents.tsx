@@ -7,7 +7,7 @@ import type { SessionInfo } from "@opencode/client"
 import { TextAttributes, type BaseRenderable, type ScrollBoxRenderable } from "@opentui/core"
 import { createEffect, createMemo, createSignal, getOwner, Index, on, onCleanup, onMount, Show } from "solid-js"
 import { findComposer, hideTabBodies, placeInComposer, removeFromComposer, type ComposerApi } from "./composer"
-import { modelOf, modelText, rowLabel, sessionFamily } from "./family"
+import { modelOf, modelText, rowLabel, sessionFamily, subagentJobIDs } from "./family"
 
 type Context = Plugin.Context
 
@@ -22,8 +22,11 @@ interface Entry {
   readonly model?: string
   readonly variant?: string
   readonly running: boolean
+  readonly jobs: string[]
   readonly current: boolean
 }
+
+const isWorking = (entry: Entry) => entry.running || entry.jobs.length > 0
 
 export function SubagentsTab(props: {
   readonly context: Context
@@ -49,6 +52,7 @@ export function SubagentsTab(props: {
   const entries = createMemo((): Entry[] => {
     const current = data.session.get(props.sessionID())
     if (!current) return []
+    const jobs = data.job?.list(data.session.root(current.id)) ?? []
     return sessionFamily<SessionInfo>(data.session.list(), current.id)
       .map(({ session, prefix }): Entry => {
         const label = rowLabel(session)
@@ -66,10 +70,11 @@ export function SubagentsTab(props: {
           model: text?.model,
           variant: text?.variant,
           running: data.session.status(session.id) === "running",
+          jobs: subagentJobIDs(jobs, session.id, (id) => data.session.get(id)?.parentID),
           current: session.id === route(),
         }
       })
-      .filter((entry) => (filter.active ? entry.running : !entry.running))
+      .filter((entry) => filter.active === isWorking(entry))
   })
   const selectedEntry = () => entries()[selected()]
 
@@ -118,13 +123,16 @@ export function SubagentsTab(props: {
   })
 
   const shortcut = (id: string) => context.keymap.shortcuts(id)[0] ?? ""
-  const hints = () => [
-    ...(selectedEntry()?.running ? [{ label: "interrupt", shortcut: shortcut("composer.subagent.interrupt") }] : []),
-    {
-      label: `show ${filter.active ? "inactive" : "active"}`,
-      shortcut: shortcut("composer.subagent.toggle-activity"),
-    },
-  ]
+  const hints = () => {
+    const entry = selectedEntry()
+    return [
+      ...(entry && isWorking(entry) ? [{ label: "interrupt", shortcut: shortcut("composer.subagent.interrupt") }] : []),
+      {
+        label: `show ${filter.active ? "inactive" : "active"}`,
+        shortcut: shortcut("composer.subagent.toggle-activity"),
+      },
+    ]
+  }
 
   // OpenCode's command IDs, above its Subagents layer (priority 1), so its configured keys reach these.
   context.keymap.layer(() => ({
@@ -182,7 +190,9 @@ export function SubagentsTab(props: {
         bind: false,
         run: () => {
           const entry = selectedEntry()
-          if (entry?.running) void context.client.session.interrupt({ sessionID: entry.sessionID }).catch(() => {})
+          if (!entry) return
+          if (entry.running) void context.client.session.interrupt({ sessionID: entry.sessionID }).catch(() => {})
+          for (const id of entry.jobs) void context.client.experimental.job.cancel({ id }).catch(() => {})
         },
       },
     ],
@@ -251,7 +261,7 @@ export function SubagentsTab(props: {
                       </Show>
                     </text>
                   </Show>
-                  <Show when={entry().running}>
+                  <Show when={isWorking(entry())}>
                     <text fg={quiet()} wrapMode="none" flexShrink={0}>
                       Running
                     </text>

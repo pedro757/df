@@ -18,6 +18,13 @@ export interface CliConfig {
   readonly cursor?: { readonly style?: "block" | "underline" | "line" | "default"; readonly blinking?: boolean }
   readonly scroll?: { readonly speed?: number; readonly acceleration?: boolean }
   readonly tabs?: { readonly scope?: "global" | "cwd" }
+  readonly experimental?: { readonly "new-designs"?: boolean }
+}
+
+/** OpenCode 2.4 made the new dialogs the default; the experiment can still override it. */
+export function usesNewDesigns(config: CliConfig, version: string): boolean {
+  const [major = 0, minor = 0] = (version.match(/\d+\.\d+/)?.[0] ?? "").split(".").map(Number)
+  return config.experimental?.["new-designs"] ?? (major > 2 || (major === 2 && minor >= 4))
 }
 
 /** Strips JSONC comments and trailing commas without touching string contents. */
@@ -192,7 +199,7 @@ export function parseOptions(input: Readonly<Record<string, unknown>>): Options 
 
 /**
  * The built-in session list's "all projects" choice, from its storage (`<state>/<channel>/tui/session-list.json`).
- * Without a saved choice, the built-in shows all projects only when `tabs.scope` is "global".
+ * Without a saved choice, follow the built-in list unless tabs are scoped to the current directory.
  */
 export function readHostAllProjects(channel: string, config: CliConfig): boolean {
   try {
@@ -200,7 +207,7 @@ export function readHostAllProjects(channel: string, config: CliConfig): boolean
     const saved = value && typeof value === "object" ? (value as Record<string, unknown>).allProjects : undefined
     if (typeof saved === "boolean") return saved
   } catch {}
-  return config.tabs?.scope === "global"
+  return config.tabs?.scope !== "cwd"
 }
 
 /** One-time seeds from the built-in session list so switching to this plugin keeps the user's setup. */

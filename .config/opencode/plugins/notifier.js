@@ -9,15 +9,15 @@ const sounds = {
   error: "dialog-error",
 }
 
-// "Finished" follows the session-inbox plugin (plugins/session-inbox/src/inbox.tsx): a session is still working
+// "Finished" follows better-sessions: a session is still working
 // while any of these is true for it or any of its subagents:
 // - it is running,
 // - a prompt is queued (an undelivered inbox item that is not parked synthetic context),
-// - a background job (shell, subagent, image) is running, or finished less than 2 minutes ago and its result has
+// - a background job (including scripts, images and videos) is running, or finished recently and its result has
 //   not been delivered yet,
 // - a shell it started is still running.
-// session-inbox polls the job list from the TUI. A server plugin has no job list, so the same signals are rebuilt
-// from the event stream: background job results arrive as synthetic inbox items with a `jobID` or `childID`.
+// The server plugin tracks live jobs via 2.4's job events. Results arrive as synthetic inbox items with
+// a `jobID` or `childID`; those block completion until delivered (or until the grace period expires).
 
 /** A finished run waits this long for follow-up work (a job result, a queued prompt) before it alerts. */
 const SETTLE_MS = 1_500
@@ -29,6 +29,8 @@ const HANDLED_EVENT_TTL_MS = 5 * 60 * 1_000
 
 const EVENT_TYPES = [
   "permission.asked",
+  "form.created",
+  "experimental.job.updated",
   "session.created",
   "session.deleted",
   "session.execution.started",
@@ -82,9 +84,11 @@ function alert(id, event, message, directory) {
     ["--app-name=OpenCode", "--expire-time=5000", `OpenCode${project}`, message],
     { stdio: "ignore" },
   )
+  notification.on("error", () => {})
   notification.unref()
 
   const sound = spawn("canberra-gtk-play", ["--id", sounds[event]], { stdio: "ignore" })
+  sound.on("error", () => {})
   sound.unref()
 }
 
@@ -107,7 +111,7 @@ function createTracker() {
   const pending = new Map()
   /** Running shells: shell ID -> session ID. */
   const shells = new Map()
-  /** Background jobs only known from their tool result (images): job ID -> { sessionID, until }. */
+  /** Background jobs: job ID -> { sessionID, until }. A live job event overrides the tool-result fallback. */
   const jobs = new Map()
   /** Job IDs whose result already arrived, so a late tool result does not register them again. */
   const resolvedJobs = new Map()
@@ -290,6 +294,19 @@ function createTracker() {
       case "permission.asked":
         alert(event.id, "permission", "Session needs permission", event.location?.directory)
         return
+      case "form.created":
+        alert(event.id, "question", data.form.title || "Session has a question", event.location?.directory)
+        return
+      case "experimental.job.updated": {
+        const job = data.info
+        if (job.status === "running") {
+          if (!resolvedJobs.has(job.id)) jobs.set(job.id, { sessionID: job.sessionID, until: Infinity })
+          return
+        }
+        jobs.delete(job.id)
+        resolvedJobs.set(job.id, now)
+        return touch(job.sessionID)
+      }
       case "session.created":
         parents.set(sessionID, data.parentID ?? null)
         return
@@ -350,10 +367,9 @@ function createTracker() {
       case "session.shell.ended":
         return endShell(data.shell?.id)
       case "session.tool.success": {
-        // Background shells and subagents are tracked by their own events. Other background jobs (images) only
-        // report a job ID in their tool result, and end when a result with that job ID arrives.
+        // Legacy fallback if the tool result is the first signal. Never shorten an event-tracked job's lifetime.
         const jobID = data.metadata?.jobID
-        if (typeof jobID === "string" && !resolvedJobs.has(jobID))
+        if (typeof jobID === "string" && !jobs.has(jobID) && !resolvedJobs.has(jobID))
           jobs.set(jobID, { sessionID, until: now + UNTRACKED_JOB_LIMIT_MS })
         return
       }
@@ -379,7 +395,7 @@ function createTracker() {
 // The server loads this plugin once per location, at different times, and every instance receives every event.
 // They share one tracker so work that started before a later instance loaded still counts. The key carries a
 // version so a reload with changed code never reuses a tracker built by the previous code.
-const shared = (globalThis[Symbol.for("pedro.opencode-notifier.tracker.v2")] ??= { tracker: undefined, users: 0 })
+const shared = (globalThis[Symbol.for("pedro.opencode-notifier.tracker.v3")] ??= { tracker: undefined, users: 0 })
 
 function acquireTracker(ctx) {
   const tracker = (shared.tracker ??= createTracker())
@@ -416,13 +432,8 @@ export default Plugin.define({
       }
     })()
 
-    const toolHook = await ctx.tool.hook("execute.before", (input) => {
-      if (input.tool === "question") alert(input.id, "question", "Session has a question")
-    })
-
     return async () => {
       controller.abort()
-      await toolHook.dispose()
       await events
       release()
     }

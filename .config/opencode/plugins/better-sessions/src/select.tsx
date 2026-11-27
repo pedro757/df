@@ -18,7 +18,7 @@ import {
 import { createStore } from "solid-js/store"
 import { usePlugin } from "@opencode/plugin/tui"
 import type { KeymapCommand } from "@opencode/plugin/tui/context"
-import { cursorStyle, scrollAcceleration, type CliConfig } from "./config"
+import { cursorStyle, scrollAcceleration, usesNewDesigns, type CliConfig } from "./config"
 import { assignJumpLabels, halfPage } from "./navigate"
 import {
   DIALOG_INSET,
@@ -95,14 +95,17 @@ export function typedCharacter(event: KeyEvent) {
 export interface SelectProps<T> {
   title: string
   titleView?: JSX.Element
-  /** Rendered between the title row and the search input, e.g. tabs. */
+  /** Rendered below the title row, e.g. tabs. */
   headerExtra?: JSX.Element
+  searchInTitle?: boolean
   placeholder?: string
   /** Hides the search input, for short pickers. */
   renderFilter?: boolean
   initialFilter?: string
   options: SelectOption<T>[]
   current?: T
+  /** Keep the current marker, but begin at the top like the built-in session list. */
+  focusCurrent?: boolean
   /** Selected on mount instead of `current`, e.g. to restore the selection after a sub-view. */
   focus?: T
   /** Changes when the option set is replaced wholesale (a tab switch): selection resets to `current` or the top. */
@@ -135,6 +138,10 @@ export function Select<T>(props: SelectProps<T>) {
   const theme = useDialogTheme()
   const renderer = useRenderer()
   const acceleration = createMemo(() => scrollAcceleration(props.config))
+  const newDesigns = () => usesNewDesigns(props.config, context.app.version)
+  const searchInTitle = () => newDesigns() && props.searchInTitle && props.renderFilter !== false
+  const currentFocus = () => (props.focusCurrent === false ? undefined : props.current)
+  const initialFocus = untrack(() => props.focus)
 
   const [store, setStore] = createStore({ selected: 0, filter: props.initialFilter ?? "" })
   let selection: { value: T; category?: string } | undefined
@@ -189,12 +196,11 @@ export function Select<T>(props: SelectProps<T>) {
     return flat().findIndex((option) => same(option.value, value))
   }
 
-  // Focus the current option when it appears, centered. On mount and when the option set is replaced
-  // (resetKey), the `focus` option wins, so a sub-view can hand the selection back.
+  // Focus the current option if allowed. On mount, an explicit focus lets a sub-view hand the selection back.
   createEffect(
-    on([() => props.current, () => props.resetKey], ([current, key], previous) => {
+    on([currentFocus, () => props.resetKey], ([current, key], previous) => {
       const reset = previous === undefined || previous[1] !== key
-      const target = reset ? (untrack(() => props.focus) ?? current) : current
+      const target = previous === undefined ? (initialFocus ?? current) : current
       const index = focusIndex(target)
       if (index >= 0) {
         setStore("selected", index)
@@ -203,7 +209,8 @@ export function Select<T>(props: SelectProps<T>) {
         return
       }
       if (!reset || previous === undefined) return
-      // A new tab without the focused session starts at the top.
+      // A different tab starts at the top; don't carry the old tab's selection into it.
+      touched = false
       setStore("selected", 0)
       selection = flat()[0]
       if (scroll && !scroll.isDestroyed) scroll.scrollTo(0)
@@ -215,17 +222,9 @@ export function Select<T>(props: SelectProps<T>) {
     on(
       () => props.options,
       () => {
-        if ((props.focus ?? props.current) === undefined) {
+        if (!touched && (initialFocus ?? currentFocus()) === undefined) {
           const count = flat().length
           if (count === 0) return
-          if (selection && touched) {
-            const index = focusIndex(selection.value)
-            if (index >= 0) {
-              setStore("selected", index)
-              selection = flat()[index]
-              return
-            }
-          }
           const next = reconcileSelection(store.selected, count)
           if (next !== store.selected) setStore("selected", next)
           selection = flat()[next]
@@ -239,7 +238,7 @@ export function Select<T>(props: SelectProps<T>) {
           return
         }
         if (!selection) {
-          const index = focusIndex(props.focus ?? props.current)
+          const index = focusIndex(initialFocus ?? currentFocus())
           if (index >= 0) {
             setStore("selected", index)
             selection = flat()[index]
@@ -270,9 +269,9 @@ export function Select<T>(props: SelectProps<T>) {
   )
 
   createEffect(
-    on([() => store.filter, () => props.current], ([filter, current]) => {
+    on([() => store.filter, currentFocus], ([filter, current]) => {
       if (filter.length > 0) resetSelection = true
-      if (filter.length > 0) {
+      if (filter.length > 0 || props.focusCurrent === false) {
         const option = flat()[0]
         if (!option) return
         moveTo(0, true, false, false)
@@ -600,9 +599,9 @@ export function Select<T>(props: SelectProps<T>) {
         })
       }}
       focusedBackgroundColor={theme().background.formfield.focused}
-      cursorColor={theme().text.formfield.focused}
+      cursorColor={newDesigns() ? theme().text.base : theme().text.formfield.focused}
       cursorStyle={cursorStyle(props.config)}
-      focusedTextColor={theme().text.formfield.focused}
+      focusedTextColor={newDesigns() ? theme().text.formfield.base : theme().text.formfield.focused}
       ref={(value: InputRenderable) => {
         input = value
         input.traits = { status: "FILTER" }
@@ -622,18 +621,26 @@ export function Select<T>(props: SelectProps<T>) {
       header={
         // Rows reserve a gutter, so the header and footer line up with the list's inset rather than the layout's.
         <box paddingLeft={DIALOG_LIST_INSET - DIALOG_INSET} paddingRight={DIALOG_LIST_INSET - DIALOG_INSET}>
-          <DialogHeader title={props.title} titleView={props.titleView} onClose={props.onCancel} />
+          <Show
+            when={searchInTitle()}
+            fallback={
+              <DialogHeader title={props.title} titleView={props.titleView} onClose={props.onCancel} modern={newDesigns()} />
+            }
+          >
+            <DialogHeader titleView={searchInput()} gap={2} onClose={props.onCancel} modern />
+          </Show>
           <Show when={props.headerExtra}>
             <box paddingTop={1}>{props.headerExtra}</box>
           </Show>
-          <Show when={props.renderFilter !== false}>
+          <Show when={props.renderFilter !== false && !searchInTitle()}>
             <box paddingTop={1}>{searchInput()}</box>
           </Show>
         </box>
       }
       footer={
-        <Show when={footerActions().length} fallback={<box flexShrink={0} />}>
+        <Show when={footerActions().length}>
           <DialogFooter
+            modern={newDesigns()}
             inset={DIALOG_LIST_INSET - DIALOG_INSET}
             secondary={footerActions()
               .filter((item) => item.side !== "right")
@@ -682,7 +689,7 @@ export function Select<T>(props: SelectProps<T>) {
               {([category, options], index) => (
                 <>
                   <Show when={category}>
-                    <Category title={category} first={index() === 0} dim={jumpLabels() !== undefined} />
+                    <Category title={category} first={index() === 0} dim={jumpLabels() !== undefined} modern={newDesigns()} />
                   </Show>
                   <For each={options}>
                     {(option) => {
@@ -710,6 +717,7 @@ export function Select<T>(props: SelectProps<T>) {
                             current={current()}
                             jumping={jumpLabels() !== undefined}
                             label={labelOf(option.value)}
+                            modern={newDesigns()}
                           />
                         </box>
                       )
@@ -725,10 +733,10 @@ export function Select<T>(props: SelectProps<T>) {
   )
 }
 
-function Category(props: { title: string; first: boolean; dim: boolean }) {
+function Category(props: { title: string; first: boolean; dim: boolean; modern: boolean }) {
   const theme = useDialogTheme()
   return (
-    <box paddingTop={props.first ? 0 : 1} paddingLeft={DIALOG_LIST_INSET - 1}>
+    <box paddingTop={props.first ? 0 : 1} paddingLeft={DIALOG_LIST_INSET - (props.modern ? 0 : 1)}>
       <text fg={props.dim ? theme().text.muted : theme().hue.accent[200]} attributes={TextAttributes.BOLD}>
         {props.title}
       </text>
@@ -743,25 +751,28 @@ function Row<T>(props: {
   /** Jump labels are shown: unlabeled text steps back, like flash.nvim's backdrop. */
   jumping: boolean
   label?: string
+  modern: boolean
 }) {
   const theme = useDialogTheme()
   const text = createMemo(() => {
     if (props.active) return props.option.fg ?? theme().text.action.primary.focused
     if (props.jumping) return theme().text.muted
-    if (props.current) return theme().text.formfield.selected
+    if (props.current && !props.modern) return theme().text.formfield.selected
     return theme().text.base
   })
-  const secondary = () => (props.active ? text() : theme().text.muted)
+  const secondary = () =>
+    props.active ? (props.modern && !props.option.fg ? theme().text.action.secondary.focused : text()) : theme().text.muted
   const marked = () => props.label !== undefined || props.current || props.option.gutter !== undefined
   // A jump label covers the gutter and is always one cell wide.
   const markerWidth = () => (props.label === undefined && props.option.gutter ? (props.option.gutterWidth ?? 1) : 1)
-  return (
+  const row = () => (
     // A marker or gutter takes its cells plus the row gap out of the left padding,
     // so titles line up with unmarked rows: scroll pad (1) + marker (1) + gap (1).
     <box
       flexDirection="row"
+      flexGrow={props.modern ? 1 : undefined}
       paddingLeft={marked() ? Math.max(0, DIALOG_LIST_INSET - 2 - markerWidth()) : DIALOG_LIST_INSET - 1}
-      paddingRight={DIALOG_LIST_INSET - 1}
+      paddingRight={DIALOG_LIST_INSET - (props.modern ? 0 : 1)}
       gap={1}
       backgroundColor={props.active ? (props.option.bg ?? theme().background.action.primary.focused) : transparent}
     >
@@ -770,8 +781,8 @@ function Row<T>(props: {
         fallback={
           <>
             <Show when={props.current && !props.option.gutter}>
-              <text flexShrink={0} fg={text()}>
-                ●
+              <text flexShrink={0} fg={props.modern ? theme().text.formfield.selected : text()}>
+                {props.modern ? "▪" : "●"}
               </text>
             </Show>
             <Show when={props.option.gutter}>
@@ -796,10 +807,9 @@ function Row<T>(props: {
       <text
         flexGrow={1}
         fg={text()}
-        attributes={props.active ? TextAttributes.BOLD : undefined}
+        attributes={props.active && !props.modern ? TextAttributes.BOLD : undefined}
         overflow="hidden"
         wrapMode="none"
-        paddingLeft={3}
       >
         {truncate(props.option.title, 61)}
         <Show when={props.option.description}>
@@ -816,5 +826,15 @@ function Row<T>(props: {
         </box>
       </Show>
     </box>
+  )
+  return (
+    <Show when={props.modern} fallback={row()}>
+      <box flexDirection="row">
+        <text width={1} flexShrink={0} fg={props.option.bg ?? theme().text.formfield.focused}>
+          {props.active ? "┃" : " "}
+        </text>
+        {row()}
+      </box>
+    </Show>
   )
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { modelOf, modelText, rowLabel, sessionFamily, type FamilySession } from "../src/family"
+import { modelOf, modelText, rowLabel, sessionFamily, subagentJobIDs, type FamilySession } from "../src/family"
 
 const session = (id: string, parentID?: string, extra: Partial<FamilySession> = {}): FamilySession => ({
   id,
@@ -56,6 +56,26 @@ describe("rowLabel", () => {
 
   test("a session without a title", () => {
     expect(rowLabel(session("s", "p")).title).toBe("Child session - 1970-01-01T00:00:00.000Z")
+  })
+})
+
+describe("subagentJobIDs", () => {
+  test("includes jobs owned by the subagent or a descendant, not by sibling sessions", () => {
+    const parents: Record<string, string> = { child: "root", nested: "child", sibling: "root" }
+    const jobs = [
+      { id: "launch", kind: "subagent", sessionID: "root", childSessionID: "child" },
+      { id: "script", kind: "codemode", sessionID: "nested" },
+      { id: "video", kind: "video", sessionID: "child" },
+      { id: "sibling-shell", kind: "shell", sessionID: "sibling" },
+      { id: "parent-image", kind: "image", sessionID: "root" },
+    ] as const
+    expect(subagentJobIDs(jobs, "child", (id) => parents[id])).toEqual(["launch", "script", "video"])
+  })
+
+  test("uses a subagent job's caller when the child's session hasn't loaded", () => {
+    const jobs = [{ id: "launch", kind: "subagent", sessionID: "child", childSessionID: "not-loaded" }] as const
+    expect(subagentJobIDs(jobs, "child", () => undefined)).toEqual(["launch"])
+    expect(subagentJobIDs(jobs, "unrelated", () => undefined)).toEqual([])
   })
 })
 

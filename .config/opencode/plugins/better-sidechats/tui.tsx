@@ -172,6 +172,7 @@ export default Plugin.define({
     ]
 
     return () => {
+      keys.dispose()
       stops.forEach((stop) => stop())
       stopTop()
       stopFooter()

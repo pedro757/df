@@ -69,20 +69,30 @@ export function createInbox(context: Context, options: Options) {
     return Date.now()
   }
 
-  // Background jobs (shells, subagents, images) have no events, so they are polled while someone
-  // is looking, and refreshed right away when shells start or end.
+  // The host's new job cache shows live running work. Snapshots also include older servers and recently
+  // finished jobs whose result hasn't been delivered yet. Event deltas win over in-flight snapshots.
   const [jobs, setJobs] = createStore<{ list: JobInfo[] }>({ list: [] })
   let watchers = 0
   let jobTimer: ReturnType<typeof setInterval> | undefined
   let jobRequest: Promise<void> | undefined
+  let jobUpdates: Map<string, JobInfo> | undefined
+  let closed = false
   const refreshJobs = () => {
     if (jobRequest) return jobRequest
+    const updates = new Map<string, JobInfo>()
+    jobUpdates = updates
     jobRequest = context.client.experimental.job
       .list({})
       .then((list) => {
-        setJobs("list", reconcile(Array.isArray(list) ? list : [], { key: "id" }))
+        if (closed) return
+        const merged = new Map(list.map((job) => [job.id, job]))
+        for (const [id, job] of updates) {
+          if (job.status === "running") merged.set(id, job)
+          else if (merged.get(id)?.status === "running") merged.delete(id)
+        }
+        setJobs("list", reconcile([...merged.values()], { key: "id" }))
         // Jobs can belong to sessions this TUI has not loaded; load them so roots resolve.
-        for (const job of list) {
+        for (const job of merged.values()) {
           for (const id of [job.sessionID, job.kind === "subagent" ? job.childSessionID : undefined]) {
             if (id && !data.session.get(id)) void data.session.sync(id).catch(() => {})
           }
@@ -91,6 +101,7 @@ export function createInbox(context: Context, options: Options) {
       .catch(() => {})
       .finally(() => {
         jobRequest = undefined
+        jobUpdates = undefined
       })
     return jobRequest
   }
@@ -151,7 +162,10 @@ export function createInbox(context: Context, options: Options) {
     for (const job of jobs.list) {
       // Finished jobs stay listed until their result is delivered, which wakes the session again. The
       // grace window keeps an undelivered leftover from holding a session in "working" forever.
-      if (job.status !== "running" && time - (job.time.completed ?? job.time.started) > UNDELIVERED_JOB_GRACE_MS)
+      if (
+        job.status === "cancelled" ||
+        (job.status !== "running" && time - (job.time.completed ?? job.time.started) > UNDELIVERED_JOB_GRACE_MS)
+      )
         continue
       result.add(job.sessionID)
       if (job.kind === "subagent") result.add(job.childSessionID)
@@ -176,7 +190,7 @@ export function createInbox(context: Context, options: Options) {
     const ids = members(root)
     const permissionIDs: string[] = []
     const formIDs: string[] = []
-    let working = false
+    let working = (data.job?.list(root).length ?? 0) > 0
     for (const id of ids) {
       for (const request of data.session.permission.list(id) ?? []) permissionIDs.push(request.id)
       for (const form of data.session.form.list(id) ?? []) formIDs.push(form.id)
@@ -406,8 +420,7 @@ export function createInbox(context: Context, options: Options) {
     }
   }
 
-  const disposers: Array<() => void> = []
-  disposers.push(
+  const disposers = [
     data.on("session.inbox.enqueued", (event) => {
       // Only input for the tracked root itself counts: subagent prompts are user items on children.
       const id = event.data.sessionID
@@ -422,12 +435,25 @@ export function createInbox(context: Context, options: Options) {
     data.on("session.shell.ended", () => watchers > 0 && void refreshJobs()),
     data.on("session.execution.succeeded", () => watchers > 0 && void refreshJobs()),
     data.on("session.execution.started", () => watchers > 0 && void refreshJobs()),
-  )
+  ]
+  if (data.job) {
+    disposers.push(
+      data.on("experimental.job.updated", ({ data: { info } }) => {
+        jobUpdates?.set(info.id, info)
+        // Running jobs come straight from the host cache, not the poll; don't keep a stale running
+        // snapshot around after an end/cancel. Refresh to pick up a just-finished, undelivered result.
+        if (info.status === "running") return
+        if (jobs.list.some((job) => job.id === info.id)) setJobs("list", (list) => list.filter((job) => job.id !== info.id))
+        if (watchers > 0) void refreshJobs()
+      }),
+    )
+  }
   // Load pinned sessions so quick switch slots resolve before the list is first opened.
   for (const id of untrack(pins)) if (!data.session.get(id)) void data.session.sync(id).catch(() => {})
   sweep(true)
   const sweeper = setInterval(() => sweep(), SWEEP_MS)
   onCleanup(() => {
+    closed = true
     clearInterval(sweeper)
     clearInterval(jobTimer)
     disposers.forEach((dispose) => dispose())

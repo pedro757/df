@@ -26,7 +26,7 @@ working while any of these is true for it or any of its subagents:
 
 - the session is running,
 - a prompt is queued,
-- a background job (shell, subagent, image) is running, or finished less than 2 minutes ago and its result has
+- a background job (shell, subagent, script, image, or video) is running, or finished less than 2 minutes ago and its result has
   not been delivered yet,
 - a shell it started is still running.
 
@@ -99,6 +99,7 @@ Search (server search plus local matches, debounced),
 delete (`ctrl+x`, press twice), rename (`ctrl+r`), pin/unpin (`ctrl+f`) when session tabs are off, the
 `!`/`?`/spinner status gutter (the spinner honors `animations` in cli.json), worktree labels, the current-session
 marker, mouse hover and click, and the "Switch session" palette entry, `/sessions`, `/resume` and `/continue`.
+Like the built-in list it opens at the top; the current session is marked without being selected.
 
 Inside the list `ctrl+x` is delete, so leader sequences (OpenCode's default leader is `ctrl+x`) don't start there.
 That includes quick switch: pinned sessions show their slot number, and `session.quick_switch.1`–`9` works
@@ -109,7 +110,7 @@ how many are waiting on you.
 
 ## Install
 
-Built on OpenCode 2.2.6 and tested on 2.3.0.
+Built for OpenCode V2 and updated for 2.4.0.
 
 ```sh
 git clone https://github.com/pedro757/better-sessions ~/.config/opencode/plugins/better-sessions
@@ -200,7 +201,8 @@ Settled, snoozed and pinned sessions, and the all-projects choice, are stored in
 (`~/.local/state/opencode/<channel>/tui/plugin.better-sessions.state.json`), shared live by every TUI on this
 machine. Pins are copied once from the built-in list.
 
-The list uses the TUI's current design; the experimental `new-designs` layout is not mirrored.
+On OpenCode 2.4 the list uses the default TUI design: search in the title row, a selection bar, and a raised footer.
+If you disable **New designs**, it uses the classic layout instead.
 
 ## Development
 

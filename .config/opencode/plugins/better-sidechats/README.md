@@ -4,7 +4,7 @@ Side conversations for the [OpenCode](https://github.com/anomalyco/opencode) TUI
 [t3code](https://github.com/pingdotgg/t3code)'s side chats. Like `/btw`, a sidechat starts with everything its session
 knows, even while that session is still working. Unlike `/btw` it is a real session: you keep asking follow-up
 questions, it can use tools and change files, and every edit asks first. Sidechats stay out of the session list; you
-find them in a **Sidechats** tab of the composer, the Subagents / Shell / Terminals menu under the prompt.
+find them in a **Sidechats** tab of the activity picker under the prompt.
 
 ![/btw while the session works](https://raw.githubusercontent.com/pedro757/better-sidechats/main/media/btw.gif)
 
@@ -38,14 +38,16 @@ session. Above its prompt a line says whose sidechat it is; click it or press `<
 | `←` / `→`, `shift+tab` / `tab`, `esc` | Other tabs, close                                             |
 
 Rows show `Needs you` (a permission or question is waiting), `Running`, `Brought back`, or how long ago the sidechat
-was last active. Inside a sidechat the tab lists its main session first and marks the sidechat you are in.
+was last active. Like OpenCode 2.4.1's desktop `/btw`, a dot marks replies or errors that arrived while you were
+elsewhere. The dot clears when you open that sidechat, not just when you highlight it. Inside a sidechat the tab
+lists its main session first and marks the sidechat you are in.
 
 | In the main session                                                                           | In a sidechat                                                                                         |
 | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | ![Main session](https://raw.githubusercontent.com/pedro757/better-sidechats/main/media/tab.png) | ![In a sidechat](https://raw.githubusercontent.com/pedro757/better-sidechats/main/media/tab-sidechat.png) |
 
-The prompt footer of the main session shows `! 1 sidechat needs you` or `2 sidechats running`, and a toast tells you
-when a sidechat you are not looking at asks for a permission or an answer, with a link to open it.
+The prompt footer of the main session shows `! 1 sidechat needs you`, `2 sidechats running`, or `● 1 unread`.
+A toast tells you when a sidechat you are not looking at asks for a permission or an answer, with a link to open it.
 
 ## Composer keys
 
@@ -61,8 +63,9 @@ composer, in every session:
 | `ctrl+k` / `ctrl+j` | In the composer: up / down in any tab, like `↑` / `↓`                                     |
 | `ctrl+l`            | In the composer: select the row, like `return`                                            |
 
-`down` on an empty prompt still opens the composer on Subagents. `openSubagents` and `openComposer` (open or close on
-the default tab) have no key until you set one; see [Options](#options).
+On OpenCode 2.4, `down` on an empty prompt opens the busy tab (Scripts, Subagents, then Shell), or Subagents if
+there's no work. When the native **Scripts** tab appears, `ctrl+k` / `ctrl+j` work there too; it has no select
+action. `openScripts`, `openSubagents`, and `openComposer` have no key until you set one; see [Options](#options).
 
 These take keys OpenCode uses elsewhere:
 
@@ -85,8 +88,9 @@ the model under the prompt:
 The model is the subagent session's own: the one it was started with (the subagent call's `model`, else the agent's
 configured model, else the main session's), and whatever it switches to later.
 
-Everything else works like OpenCode's tab: it lists the session's running subagents (`ctrl+a` shows the finished
-ones), `return` opens one, `ctrl+d` interrupts the selected one, and `up` on the first row closes the composer. The keys
+Everything else works like OpenCode's tab: subagents stay active while jobs in their session tree run.
+`ctrl+a` shows the inactive ones, `return` opens one, `ctrl+d` interrupts the selected one and cancels its running
+jobs, and `up` on the first row closes the composer. The keys
 come from OpenCode's own `composer.subagent.*` keybinds, so changes to them in `cli.json` still apply.
 `subagentsTab: false` brings back OpenCode's list.
 
@@ -146,7 +150,7 @@ edits ask, names empty sidechats and deletes the sidechats of deleted sessions; 
 Running TUIs pick it up right away. Disable the TUI part with `"-better-sidechats"` in `plugins` in
 `~/.config/opencode/cli.json`.
 
-Built on OpenCode 2.3.0.
+Built on OpenCode 2.3.0 and updated for 2.4.1.
 
 ## Options
 
@@ -173,6 +177,7 @@ TUI options go in `~/.config/opencode/cli.json`; add an entry only to change the
           "openComposer": "none",
           "openSubagents": "none",
           "openShell": "ctrl+.",
+          "openScripts": "none",
           "openTerminals": "ctrl+t",
           "openSidechats": "ctrl+b",
           "composerLeft": "shift+tab",
@@ -195,7 +200,7 @@ TUI options go in `~/.config/opencode/cli.json`; add an entry only to change the
 - `notify`: toast when a sidechat you are not looking at waits on you.
 - `keybinds.parent` and `keybinds.bringBack` are global (`bringBack` has no default key; it is in the command palette as
   "Bring sidechat back"). `tabBringBack` and `tabDelete` work in the Sidechats tab and the `/sidechats` dialog.
-- `openComposer`, `openSubagents`, `openShell`, `openTerminals` and `openSidechats` work in any session, from the
+- `openComposer`, `openSubagents`, `openShell`, `openScripts`, `openTerminals` and `openSidechats` work from the
   prompt or the composer; `composerLeft`, `composerRight`, `composerUp`, `composerDown` and `composerSelect` inside
   the composer. See
   [Composer keys](#composer-keys).
@@ -219,7 +224,8 @@ OpenCode 2.3.0 has no plugin API for composer tabs: the built-in tabs register t
 plugin renders in the `session.composer.top` slot, right above the composer, finds that context by walking Solid's
 owner tree from there, and registers a tab like the built-in ones do, so the composer draws its label, switches to it
 with `←`/`→` and shows its footer hints. It then moves the tab's list into the composer's box, after the tab labels,
-and keeps the tab last when a later tab (Terminals) registers after it. See `src/composer.ts`.
+where the built-in tabs render their bodies. OpenCode 2.4 orders plugin tabs after the built-in ones, including
+Scripts when it appears. See `src/composer.ts`.
 
 The composer's own `←`/`→` have no command to call, so the [composer keys](#composer-keys) switch tabs by selecting a
 tab's label the way a mouse click does, and tell the showing tab by its bold label. `ctrl+k`/`ctrl+j` call the showing

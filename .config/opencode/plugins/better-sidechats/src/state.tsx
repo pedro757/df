@@ -41,10 +41,28 @@ export function createSidechats(context: Context, options: Options) {
     },
   })
   const [busy, setBusy] = createSignal(0)
+  // Read state belongs to this TUI, not the shared sidechat session. Keep it across plugin reloads.
+  const [readState, setReadState] = context.storage.memory("unread", {
+    initial: { bySession: {} as Record<string, "reply" | "error"> },
+  })
 
   const currentSessionID = () => {
     const route = context.ui.router.current()
     return route.type === "session" ? route.sessionID : undefined
+  }
+
+  const unread = (sessionID: string) => readState.bySession[sessionID]
+  const markRead = (sessionID: string) => {
+    if (!unread(sessionID)) return
+    setReadState((draft) => {
+      delete draft.bySession[sessionID]
+    })
+  }
+  const markFinished = (sessionID: string, result: "reply" | "error") => {
+    if (sessionID === currentSessionID() || !sidechatOf(data.session.get(sessionID))) return
+    setReadState((draft) => {
+      draft.bySession[sessionID] = result
+    })
   }
 
   /** The sidechat a session is, or runs under (a subagent started in a sidechat). */
@@ -72,19 +90,25 @@ export function createSidechats(context: Context, options: Options) {
   const waiting = (sessionID: string) =>
     data.session.family(sessionID).some((id) => Object.keys(index.waiting[id] ?? {}).length > 0)
 
+  const running = (sessionID: string) =>
+    data.session.family(sessionID).some((id) => data.session.status(id) === "running") ||
+    (data.job?.list(sessionID).length ?? 0) > 0
+
   const remember = (mainID: string, sessionID: string) =>
     setIndex((draft) => {
       const ids = draft.byParent[mainID] ?? []
       if (!ids.includes(sessionID)) draft.byParent[mainID] = [sessionID, ...ids]
     })
 
-  const forget = (sessionID: string) =>
+  const forget = (sessionID: string) => {
+    markRead(sessionID)
     setIndex((draft) => {
       for (const [mainID, ids] of Object.entries(draft.byParent))
         if (ids.includes(sessionID)) draft.byParent[mainID] = ids.filter((id) => id !== sessionID)
       delete draft.fresh[sessionID]
       delete draft.waiting[sessionID]
     })
+  }
 
   const sessionInfo = async (sessionID: string): Promise<SessionInfo | undefined> => {
     const known = data.session.get(sessionID)
@@ -231,9 +255,8 @@ export function createSidechats(context: Context, options: Options) {
   const bringBackBlocker = (sessionID: string): string | undefined => {
     const sidechat = sidechatOf(data.session.get(sessionID))
     if (!sidechat) return "Not a sidechat"
-    if (data.session.family(sidechat.parentID).some((id) => data.session.status(id) === "running"))
-      return "Available when the main session is idle"
-    if (data.session.status(sessionID) === "running") return "Available when the sidechat is idle"
+    if (running(sidechat.parentID)) return "Available when the main session is idle"
+    if (running(sessionID)) return "Available when the sidechat is idle"
   }
 
   /**
@@ -295,6 +318,7 @@ export function createSidechats(context: Context, options: Options) {
     createEffect(
       on(currentSessionID, (sessionID) => {
         if (!sessionID) return
+        markRead(sessionID)
         void sessionInfo(sessionID).then(() => load(mainOf(sessionID), 15_000).catch(() => {}))
       }),
     )
@@ -310,6 +334,8 @@ export function createSidechats(context: Context, options: Options) {
 
   const stops = [
     context.data.on("session.deleted", (event) => forget(event.data.sessionID)),
+    context.data.on("session.execution.succeeded", (event) => markFinished(event.data.sessionID, "reply")),
+    context.data.on("session.execution.failed", (event) => markFinished(event.data.sessionID, "error")),
     // Sidechats opened elsewhere (another TUI, the web app) join their main session's list.
     context.data.on("session.metadata.updated", (event) => {
       const sidechat = sidechatOf({ id: event.data.sessionID, metadata: event.data.metadata })
@@ -350,7 +376,9 @@ export function createSidechats(context: Context, options: Options) {
     sidechatFor,
     mainOf,
     list,
+    unread,
     waiting,
+    running,
     load,
     create,
     remove,

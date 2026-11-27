@@ -13,7 +13,7 @@ import { extend, getComponentCatalogue, useRenderer, useTerminalDimensions } fro
 import { createSignal, For, onMount, Show, type JSX, type ParentProps } from "solid-js"
 import { usePlugin } from "@opencode/plugin/tui"
 import type { Attention } from "./model"
-import { cursorStyle, type CliConfig } from "./config"
+import { cursorStyle, usesNewDesigns, type CliConfig } from "./config"
 
 // Layout constants from the TUI's ui/dialog.tsx.
 export const DIALOG_INSET = 3
@@ -166,6 +166,7 @@ export function DialogHeader(
     titleView?: JSX.Element
     onClose?: () => void
     gap?: number
+    modern?: boolean
   }>,
 ) {
   const context = usePlugin()
@@ -173,7 +174,7 @@ export function DialogHeader(
   return (
     <box flexDirection="row" justifyContent="space-between" gap={props.gap}>
       {props.titleView ?? (
-        <text attributes={TextAttributes.BOLD} fg={theme().text.base}>
+        <text attributes={props.modern ? undefined : TextAttributes.BOLD} fg={theme().text.base}>
           {props.title}
         </text>
       )}
@@ -212,16 +213,24 @@ export type FooterAction = {
   color?: RGBA
 }
 
-/** The TUI's legacy DialogFooter. The left group wraps when a tab has more actions than fit. */
+/** The TUI's dialog footer. In the new design it spans the bottom as a raised band. */
 export function DialogFooter(
-  props: ParentProps<{ secondary?: FooterAction[]; primary?: FooterAction[]; inset?: number }>,
+  props: ParentProps<{ secondary?: FooterAction[]; primary?: FooterAction[]; inset?: number; modern?: boolean }>,
 ) {
   const dimensions = useTerminalDimensions()
+  const theme = useDialogTheme()
   const narrow = () => dimensions().width < 60
+  const inset = () => (props.modern ? DIALOG_INSET + (props.inset ?? 0) - 1 : props.inset)
   return (
     <box
-      paddingLeft={props.inset}
-      paddingRight={props.inset}
+      marginLeft={props.modern ? -DIALOG_INSET : undefined}
+      marginRight={props.modern ? -DIALOG_INSET : undefined}
+      marginBottom={props.modern ? -1 : undefined}
+      paddingLeft={inset()}
+      paddingRight={inset()}
+      paddingTop={props.modern ? 1 : undefined}
+      paddingBottom={props.modern ? 1 : undefined}
+      backgroundColor={props.modern ? theme().background.raised.high : undefined}
       flexDirection="row"
       justifyContent="space-between"
       gap={2}
@@ -229,50 +238,69 @@ export function DialogFooter(
     >
       <box
         flexDirection={narrow() ? "column" : "row"}
-        columnGap={narrow() ? 0 : 2}
+        columnGap={narrow() ? 0 : props.modern ? 1 : 2}
         flexWrap={narrow() ? undefined : "wrap"}
         flexShrink={1}
         minWidth={0}
       >
         {props.children}
-        <For each={props.secondary ?? []}>{(action) => <FooterItem action={action} />}</For>
+        <For each={props.secondary ?? []}>
+          {(action) => <FooterItem action={action} variant="secondary" modern={props.modern} />}
+        </For>
       </box>
-      <box flexDirection="row" gap={2} flexShrink={0}>
-        <For each={props.primary ?? []}>{(action) => <FooterItem action={action} />}</For>
+      <box flexDirection="row" gap={props.modern ? 1 : 2} flexShrink={0}>
+        <For each={props.primary ?? []}>
+          {(action) => <FooterItem action={action} variant="primary" modern={props.modern} />}
+        </For>
       </box>
     </box>
   )
 }
 
-function FooterItem(props: { action: FooterAction }) {
+function FooterItem(props: { action: FooterAction; variant: "primary" | "secondary"; modern?: boolean }) {
   const theme = useDialogTheme()
+  const [hover, setHover] = createSignal(false)
   const trigger = () => {
     if (props.action.disabled) return
     props.action.onTrigger?.()
   }
   return (
-    <text onMouseUp={trigger} flexShrink={0}>
-      <span
-        style={{
-          fg: props.action.disabled ? theme().text.action.primary.disabled : (props.action.color ?? theme().text.base),
-        }}
-      >
-        {props.action.title}
-      </span>
-      <Show when={props.action.key}>
+    <box
+      paddingLeft={props.modern ? 1 : undefined}
+      paddingRight={props.modern ? 1 : undefined}
+      flexShrink={0}
+      backgroundColor={
+        props.modern && hover() && !props.action.disabled && props.action.onTrigger
+          ? theme().background.action[props.variant].hovered
+          : undefined
+      }
+      onMouseOver={() => setHover(true)}
+      onMouseOut={() => setHover(false)}
+      onMouseUp={trigger}
+    >
+      <text>
         <span
           style={{
-            fg: props.action.disabled ? theme().text.action.primary.disabled : (props.action.color ?? theme().text.muted),
+            fg: props.action.disabled ? theme().text.action.primary.disabled : (props.action.color ?? theme().text.base),
           }}
         >
-          {" " + props.action.key}
+          {props.action.title}
         </span>
-      </Show>
-    </text>
+        <Show when={props.action.key}>
+          <span
+            style={{
+              fg: props.action.disabled ? theme().text.action.primary.disabled : (props.action.color ?? theme().text.muted),
+            }}
+          >
+            {" " + props.action.key}
+          </span>
+        </Show>
+      </text>
+    </box>
   )
 }
 
-/** The TUI's DialogPrompt (legacy design), rendered inside this plugin's dialog. */
+/** The TUI's DialogPrompt, rendered inside this plugin's dialog so error messages can keep the input open. */
 export function Prompt(props: {
   title: string
   description?: () => JSX.Element
@@ -287,6 +315,7 @@ export function Prompt(props: {
   const context = usePlugin()
   const renderer = useRenderer()
   const theme = useDialogTheme()
+  const newDesigns = () => usesNewDesigns(props.config, context.app.version)
   const [target, setTarget] = createSignal<TextareaRenderable>()
   let textarea: TextareaRenderable | undefined
 
@@ -335,10 +364,24 @@ export function Prompt(props: {
 
   return (
     <DialogLayout
-      header={<DialogHeader title={props.title} onClose={() => !props.busy && props.onCancel()} />}
+      header={<DialogHeader title={props.title} modern={newDesigns()} onClose={() => !props.busy && props.onCancel()} />}
       footer={
         <Show when={!props.busy} fallback={<text fg={theme().text.muted}>processing…</text>}>
-          <DialogFooter secondary={[{ title: "submit", key: submitKey(), onTrigger: confirm }]} />
+          <Show
+            when={newDesigns()}
+            fallback={<DialogFooter secondary={[{ title: "submit", key: submitKey(), onTrigger: confirm }]} />}
+          >
+            <box flexDirection="row" justifyContent="flex-end">
+              <box
+                paddingLeft={1}
+                paddingRight={1}
+                backgroundColor={theme().background.action.primary.focused}
+                onMouseUp={confirm}
+              >
+                <text fg={theme().text.action.primary.focused}>Submit</text>
+              </box>
+            </box>
+          </Show>
         </Show>
       }
     >

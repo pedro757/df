@@ -9,12 +9,12 @@ import { bindOf, type Options } from "./options"
 
 type Context = Plugin.Context
 
-export type TabName = "subagents" | "shell" | "terminals" | "sidechats"
+export type TabName = "subagents" | "shell" | "scripts" | "terminals" | "sidechats"
 
 type RowCommand = "up" | "down" | "select"
 
-/** The built-in tabs' labels and their ↑, ↓ and return commands, as OpenCode 2.3.0 registers them. */
-const BUILTIN: Record<Exclude<TabName, "sidechats">, { label: string } & Record<RowCommand, string>> = {
+/** The built-in tabs' labels and their ↑, ↓ and return commands. Scripts has no return action. */
+const BUILTIN: Record<Exclude<TabName, "sidechats">, { label: string } & Partial<Record<RowCommand, string>>> = {
   subagents: {
     label: "Subagents",
     up: "composer.subagent.up",
@@ -22,6 +22,7 @@ const BUILTIN: Record<Exclude<TabName, "sidechats">, { label: string } & Record<
     select: "composer.subagent.select",
   },
   shell: { label: "Shell", up: "composer.shell.up", down: "composer.shell.down", select: "composer.shell.select" },
+  scripts: { label: "Scripts", up: "composer.script.up", down: "composer.script.down" },
   terminals: {
     label: "Terminals",
     up: "composer.terminal.up",
@@ -42,6 +43,8 @@ export function composerKeys(input: ComposerKeysInput) {
   const { context, options } = input
   const mode = () => context.keymap.mode.current()
   const open = () => mode() === "composer"
+  let pendingSelection: ReturnType<typeof setTimeout> | undefined
+  const dispose = () => clearTimeout(pendingSelection)
 
   const labelOf = (tab: TabName) => (tab === "sidechats" ? options.label : BUILTIN[tab].label)
   const tabOf = (label: string): TabName | undefined =>
@@ -86,26 +89,29 @@ export function composerKeys(input: ComposerKeysInput) {
     if (sharesBackgroundKey(tab) && backgroundable()) return false
     const target = find(tab)
     if (!target) return false
+    dispose()
     if (open()) {
       if (target.active) close()
       else target.select()
       return
     }
+    const sessionID = input.sessionID()
     if (tab === "terminals") context.keymap.dispatch("terminal.select")
-    else context.keymap.dispatch("session.child.first", tab === "shell" ? "shell" : "subagents")
-    // The composer picks its default tab as it opens, and again when a tab registers (see keepLast in ui.tsx): keep
-    // selecting ours until that has settled.
-    const settle = (attempt: number) =>
-      setTimeout(
-        () => {
-          // A tab that just registered again has a new label, with no text until it is drawn.
-          const again = find(tab)
-          if (again && !again.active) again.select()
-          if (attempt < 8) settle(attempt + 1)
-        },
-        attempt === 0 ? 0 : 25,
-      )
-    settle(0)
+    else context.keymap.dispatch("session.child.first", tab === "sidechats" ? undefined : tab)
+    // Native tabs are selected directly in 2.4. The custom tab still needs a label click after opening.
+    if (tab !== "sidechats" && context.data.job) return
+    const select = (attempt: number) => {
+      pendingSelection = setTimeout(() => {
+        if (!open() || input.sessionID() !== sessionID) return
+        const again = find(tab)
+        if (again) {
+          if (!again.active) again.select()
+          return
+        }
+        if (attempt < 8) select(attempt + 1)
+      }, attempt ? 25 : 0)
+    }
+    select(0)
   }
 
   const step = (direction: -1 | 1): void | false => {
@@ -121,7 +127,9 @@ export function composerKeys(input: ComposerKeysInput) {
     const active = tabs()?.find((item: ComposerTabLabel) => item.active)
     const tab = active ? tabOf(active.label) : undefined
     if (!tab) return false
-    context.keymap.dispatch(tab === "sidechats" ? `sidechats.composer.${command}` : BUILTIN[tab][command])
+    const id = tab === "sidechats" ? `sidechats.composer.${command}` : BUILTIN[tab][command]
+    if (!id) return false
+    context.keymap.dispatch(id)
   }
 
   const inSession = () => context.ui.router.current().type === "session"
@@ -144,6 +152,7 @@ export function composerKeys(input: ComposerKeysInput) {
         [
           ["subagents", "Subagents", keys.openSubagents],
           ["shell", "Shell", keys.openShell],
+          ["scripts", "Scripts", keys.openScripts],
           ["terminals", "Terminals", keys.openTerminals],
           ["sidechats", options.label, keys.openSidechats],
         ] as const
@@ -201,5 +210,5 @@ export function composerKeys(input: ComposerKeysInput) {
     ],
   })
 
-  return { global, composer }
+  return { global, composer, dispose }
 }

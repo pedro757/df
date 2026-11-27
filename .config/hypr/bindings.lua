@@ -41,7 +41,7 @@ end)
 
 hl.unbind("SUPER + Q")
 o.bind("SUPER + Q", nil, hl.dsp.layout("colresize -conf"))
-o.bind("SUPER + R", "Omarchy menu", "omarchy-menu")
+o.rebind("SUPER + R", "Omacast launcher", hl.dsp.global("omacast:toggle"), { submap_universal = true })
 
 for _, key in ipairs({ "H", "J", "K", "L" }) do
   hl.unbind("SUPER + " .. key)

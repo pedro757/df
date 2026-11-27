@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { composerTabs, findComposer, isLastTab, placeInComposer } from "../src/composer"
+import { composerKeys } from "../src/keys"
+import { parseOptions } from "../src/options"
 
 // Stand-ins for Solid owners: `owned` children, and `context` inherited by every descendant of a provider.
 interface FakeOwner {
@@ -157,4 +159,29 @@ describe("composerTabs", () => {
     host.add(anchor).add(new Node().add(new Node().add(new Node("x"))).add(new Node("esc")))
     expect(composerTabs(anchor as never)).toBeUndefined()
   })
+})
+
+test("Scripts uses the host's row commands, with no select action", () => {
+  const { anchor, labels } = composerTree()
+  const scripts = new Node("Scripts")
+  scripts.attributes = 1
+  labels.insertBefore(scripts, labels.children[2]!)
+  const dispatches: unknown[][] = []
+  const keys = composerKeys({
+    context: {
+      keymap: {
+        mode: { current: () => "composer" },
+        shortcuts: () => [],
+        dispatch: (...args: unknown[]) => dispatches.push(args),
+      },
+    } as never,
+    options: parseOptions(undefined),
+    anchor: () => anchor as never,
+    sessionID: () => "main",
+  })
+  const commands = keys.composer().commands ?? []
+  for (const id of ["previous", "next", "choose"]) {
+    commands.find((command) => command.id === `sidechats.composer.${id}`)?.run(undefined)
+  }
+  expect(dispatches).toEqual([["composer.script.up"], ["composer.script.down"]])
 })

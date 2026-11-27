@@ -40,12 +40,9 @@ export function createUI(context: Context, store: Sidechats, options: Options) {
   const toastError = (error: unknown) =>
     context.ui.toast.show({ title: "Sidechats", message: store.errorMessage(error), variant: "error" })
 
-  const running = (sessionID: string) =>
-    data.session.family(sessionID).some((id) => data.session.status(id) === "running")
-
   const status = (entry: SidechatEntry): { readonly text: string; readonly warn?: boolean } => {
     if (store.waiting(entry.session.id)) return { text: "Needs you", warn: true }
-    if (running(entry.session.id)) return { text: "Running" }
+    if (store.running(entry.session.id)) return { text: "Running" }
     if (entry.sidechat.broughtBack) return { text: "Brought back" }
     return { text: ago(entry.session.time.updated) }
   }
@@ -191,7 +188,7 @@ export function createUI(context: Context, store: Sidechats, options: Options) {
         void newSidechat(store.mainOf(props.sessionID()))
         return
       }
-      if (row.sessionID === currentRoot()) {
+      if (row.sessionID === props.sessionID()) {
         api()?.close()
         return
       }
@@ -281,6 +278,7 @@ export function createUI(context: Context, store: Sidechats, options: Options) {
               const current = () => row.kind !== "new" && row.sessionID === currentRoot()
               const deleting = () => row.kind === "sidechat" && confirm() === row.sessionID
               const state = createMemo(() => (row.kind === "sidechat" ? status(row.entry) : undefined))
+              const unread = () => row.kind === "sidechat" && store.unread(row.sessionID)
               const label = () => {
                 if (row.kind === "new") return store.busy() > 0 ? "Opening sidechat…" : "+ New sidechat"
                 if (deleting())
@@ -322,6 +320,11 @@ export function createUI(context: Context, store: Sidechats, options: Options) {
                       {label()}
                     </text>
                   </box>
+                  <Show when={unread() && !deleting()}>
+                    <text fg={theme().text.feedback.info.base} flexShrink={0}>
+                      {"● "}
+                    </text>
+                  </Show>
                   <Show when={state()}>
                     {(value) => (
                       <text
@@ -353,9 +356,10 @@ export function createUI(context: Context, store: Sidechats, options: Options) {
       unregister?.()
       unregister = composer.register({ id: TAB_ID, label: options.label, hints })
     }
-    // Registering again moves the tab to the end, after a tab that registered later than it did. The composer then
-    // goes back to its default tab, so show the one that was showing.
+    // 2.4 orders built-in tabs ahead of plugin tabs, even when Scripts appears later.
+    // The 2.3 registry uses insertion order and resets the active tab on every registration.
     const keepLast = () => {
+      if (data.job) return
       const composer = api()
       const anchor = props.anchor()
       if (!composer || !anchor || isLastTab(anchor, panel, options.label) !== false) return
@@ -366,6 +370,7 @@ export function createUI(context: Context, store: Sidechats, options: Options) {
       const restore = (attempt: number) =>
         setTimeout(
           () => {
+            if (disposed) return
             const tab = composerTabs(anchor, panel)?.find((item) => item.label === showing)
             if (tab && !tab.active) tab.select()
             if (!tab && attempt < 8) restore(attempt + 1)
@@ -448,17 +453,17 @@ export function createUI(context: Context, store: Sidechats, options: Options) {
     )
   }
 
-  /** Prompt footer: sidechats of this session that are running or wait on you. */
+  /** Prompt footer: sidechats of this session with unread updates or work in progress. */
   function FooterStatus(props: { readonly input: { readonly sessionID?: string; readonly mode: string } }) {
     const counts = createMemo(() => {
       const sessionID = props.input.sessionID
       if (!sessionID || props.input.mode !== "normal") return
-      const root = data.session.root(sessionID)
-      const entries = store.list(store.mainOf(sessionID)).filter((entry) => entry.session.id !== root)
+      const entries = store.list(store.mainOf(sessionID)).filter((entry) => entry.session.id !== sessionID)
       const waiting = entries.filter((entry) => store.waiting(entry.session.id)).length
-      const busy = entries.filter((entry) => !store.waiting(entry.session.id) && running(entry.session.id)).length
-      if (!waiting && !busy && store.busy() === 0) return
-      return { waiting, busy, opening: store.busy() > 0 }
+      const busy = entries.filter((entry) => !store.waiting(entry.session.id) && store.running(entry.session.id)).length
+      const unread = entries.filter((entry) => store.unread(entry.session.id)).length
+      if (!waiting && !busy && !unread && store.busy() === 0) return
+      return { waiting, busy, unread, opening: store.busy() > 0 }
     })
     const plural = (count: number) => (count === 1 ? "sidechat" : "sidechats")
     return (
@@ -475,7 +480,12 @@ export function createUI(context: Context, store: Sidechats, options: Options) {
             </Show>
             <Show when={value().busy}>
               <span style={{ fg: theme().text.muted }}>
-                {value().busy} {plural(value().busy)} running
+                {value().busy} {plural(value().busy)} running{" "}
+              </span>
+            </Show>
+            <Show when={value().unread}>
+              <span style={{ fg: theme().text.feedback.info.base }}>
+                ● {value().unread} unread
               </span>
             </Show>
           </text>
@@ -495,22 +505,24 @@ export function createUI(context: Context, store: Sidechats, options: Options) {
     }
     const mainID = store.mainOf(sessionID)
     await store.load(mainID).catch(() => {})
-    const root = data.session.root(sessionID)
     const entries = store.list(mainID)
     const mainTitle = data.session.get(mainID)?.title ?? "Main session"
     const reopen = () => setTimeout(() => void openDialog(), 0)
     const value = await context.ui.dialog.select<string>({
       title: "Sidechats",
       placeholder: "Search sidechats",
-      current: root,
+      current: sessionID,
       options: [
-        ...(root !== mainID ? [{ title: mainTitle, value: mainID, category: "Main session" }] : []),
-        ...entries.map((entry) => ({
-          title: entry.session.title ?? DEFAULT_TITLE,
-          value: entry.session.id,
-          footer: status(entry).text,
-          category: "Sidechats",
-        })),
+        ...(data.session.root(sessionID) !== mainID ? [{ title: mainTitle, value: mainID, category: "Main session" }] : []),
+        ...entries.map((entry) => {
+          const unread = store.unread(entry.session.id)
+          return {
+            title: entry.session.title ?? DEFAULT_TITLE,
+            value: entry.session.id,
+            footer: unread === "error" ? "● New error" : unread === "reply" ? "● New reply" : status(entry).text,
+            category: "Sidechats",
+          }
+        }),
         { title: "+ New sidechat", value: NEW, category: "Sidechats" },
       ],
       actions: [
@@ -553,7 +565,7 @@ export function createUI(context: Context, store: Sidechats, options: Options) {
       await newSidechat(mainID)
       return
     }
-    if (value !== root) context.ui.router.navigate({ type: "session", sessionID: value })
+    if (value !== sessionID) context.ui.router.navigate({ type: "session", sessionID: value })
   }
 
   return { ComposerTop, FooterStatus, openDialog, newSidechat, bringBack, remove, composerAnchor }
