@@ -1,7 +1,14 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["./antigravity-native"],
+  "plugins": [
+    { "package": "./antigravity-native", "options": { "allowSubagents": true, "fullAccess": true } }
+  ],
   "agents": {
+    "antigravity": {
+      "description": "Use Google Antigravity for an explicitly requested coding task.",
+      "mode": "subagent",
+      "model": "antigravity-acp/gemini-3.8-flash"
+    },
     "title": {
       "model": "openai/gpt-6-luna"
     }
