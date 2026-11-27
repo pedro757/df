@@ -1,48 +1,56 @@
 import { Plugin } from "@opencode/plugin/tui"
-import { MouseEvent, ScrollBoxRenderable, type Renderable } from "@opentui/core"
+import { ScrollBoxRenderable, type MouseEvent, type Renderable } from "@opentui/core"
+import { getOwner, onCleanup } from "solid-js"
 
 type MouseUp = (this: Renderable, event: MouseEvent) => void
-type RememberedRow = { row: WeakRef<Renderable>; messageID?: string }
+type TimelineAnchor = {
+  node: Renderable
+  target: { type: "part" } | { type: "group"; groupID: string }
+}
+type SessionView = {
+  sessionID: string
+  anchors: { list(): readonly TimelineAnchor[] }
+  config: { session?: { verbosity?: string } }
+  groupExpanded(id: string, kind: "activity"): boolean
+  setGroupExpanded(id: string, expanded: boolean, anchor?: Renderable): void
+}
 
-// OpenCode 2.3 renders these as clickable rows, but offers no per-row command.
-// Keep access to the host renderable structure and handler in this adapter.
-const count = String.raw`\d+ (?:commands?|edits?|thoughts?|reads?|tools?|instructions?)`
-const summary = new RegExp(`^${count}(?:, ${count})*$`)
-const busy = /^(?:Thinking|(?:Running|Preparing) \S+)…$/
+// The composer slot inherits OpenCode's transcript context. Use the same group IDs and
+// disclosure state as the host so an unmounted summary can still be toggled.
+function sessionView(sessionID: string): SessionView | undefined {
+  for (let owner = getOwner(); owner; owner = owner.owner) {
+    const provided = owner.context as Record<symbol, unknown> | null
+    if (!provided) continue
+    for (const key of Object.getOwnPropertySymbols(provided)) {
+      const value = provided[key]
+      if (!value || typeof value !== "object") continue
+      const view = value as Partial<SessionView>
+      if (
+        view.sessionID === sessionID &&
+        typeof view.anchors?.list === "function" &&
+        typeof view.groupExpanded === "function" &&
+        typeof view.setGroupExpanded === "function" &&
+        view.config
+      ) {
+        return view as SessionView
+      }
+    }
+  }
+}
 
 function mouseUp(node: Renderable): MouseUp | undefined {
   return (node as unknown as { _mouseListeners?: { up?: MouseUp } })._mouseListeners?.up
 }
 
-function textOf(node: Renderable) {
-  const text = (node as Renderable & { plainText?: unknown }).plainText
-  return typeof text === "string" ? text.trim() : ""
-}
-
-function activityHeader(row: Renderable) {
-  // SessionRow -> GroupAnchor -> InlineToolRow. Only inspect the top-level header,
-  // not clickable tools or reasoning nested inside an expanded group.
-  const header = row.getChildren()[0]?.getChildren()[0]
-  if (!header?.visible || !mouseUp(header)) return
-  const content = header.getChildren()[0]
-  if (!content) return
-  const [first, label] = content.getChildren()
-  if (first && label && /^[+−-]$/.test(textOf(first))) {
-    return summary.test(textOf(label)) ? header : undefined
-  }
-  // A collapsed group can show a spinner instead of the plus icon while it runs.
-  const status =
-    first && label && !textOf(first) ? textOf(label) : (textOf(content).match(/^⋯\s+(.+)$/)?.[1] ?? "")
-  if (summary.test(status) || busy.test(status)) return header
-}
-
-function findTranscript(node: Renderable): ScrollBoxRenderable | undefined {
-  if (!node.visible) return
-  if (node instanceof ScrollBoxRenderable && node.stickyStart === "bottom") return node
-  for (const child of node.getChildren()) {
-    const result = findTranscript(child)
-    if (result) return result
-  }
+function activities(view: SessionView) {
+  // OpenCode's group key is [message ID, part ID, kind, nesting level].
+  return view.anchors.list().flatMap(({ target, node }) => {
+    if (target.type !== "group" || !target.groupID.endsWith(',"activity",0]')) return []
+    const scroll = node.parent?.parent
+    const header = node.getChildren()[0]
+    if (!(scroll instanceof ScrollBoxRenderable) || !header?.visible || !mouseUp(header)) return []
+    return [{ id: target.groupID, scroll, header }]
+  })
 }
 
 function inViewport(node: Renderable, scroll: ScrollBoxRenderable) {
@@ -55,17 +63,26 @@ export default Plugin.define({
   setup(context) {
     const { renderer } = context
     const root = renderer.root
-    const last = new Map<string, RememberedRow>()
-    const sessionID = () => {
+    const last = new Map<string, string>()
+    const views = new Map<string, SessionView>()
+    const currentView = () => {
       const route = context.ui.router.current()
-      return route.type === "session" ? route.sessionID : undefined
+      return route.type === "session" ? views.get(route.sessionID) : undefined
     }
-    const transcript = () => {
-      const pane = root.findDescendantById("session-pane")
-      return pane ? findTranscript(pane) : undefined
-    }
-    const remember = (id: string, row: Renderable) =>
-      last.set(id, { row: new WeakRef(row), messageID: row.id?.startsWith("msg_") ? row.id : undefined })
+
+    context.ui.slot({
+      append: "session.composer.top",
+      render({ sessionID }) {
+        const view = sessionView(sessionID)
+        if (view) {
+          views.set(sessionID, view)
+          onCleanup(() => {
+            if (views.get(sessionID) === view) views.delete(sessionID)
+          })
+        }
+        return null
+      },
+    })
 
     context.keymap.layer(() => ({
       mode: "global",
@@ -76,48 +93,39 @@ export default Plugin.define({
           group: "Session",
           palette: true,
           bind: "<leader>z",
-          enabled: () => sessionID() !== undefined,
+          enabled: () => context.ui.router.current().type === "session",
           run(_input, keyEvent) {
             if (keyEvent && context.keymap.mode.current() !== "base") return false
-            const id = sessionID()
-            const scroll = transcript()
-            if (!id || !scroll || renderer.getSelection()?.getSelectedText()) return
-            const rows = scroll.getChildren()
-            const saved = last.get(id)
-            const mounted = saved?.row.deref()
-            let row: Renderable | undefined
-            if (saved) {
-              if (mounted?.parent === scroll) row = mounted
-              else if (saved.messageID) row = rows.find((item) => saved.messageID === item.id)
-            } else {
-              row = rows.findLast((item) => {
-                const header = activityHeader(item)
-                return header && inViewport(header, scroll)
-              })
+            if (renderer.getSelection()?.getSelectedText()) return
+            const view = currentView()
+            if (!view) {
+              context.ui.toast.show({ message: "The session transcript isn’t available." })
+              return
             }
-            const header = row ? activityHeader(row) : undefined
-            const toggle = header && mouseUp(header)
-            if (!row || !header || !toggle) {
-              context.ui.toast.show({
-                message: saved
-                  ? "Last activity summary isn’t loaded. Scroll back to it or click another summary."
-                  : "No activity summary is visible. These rows appear at Low transcript verbosity.",
-              })
+            if ((view.config.session?.verbosity ?? "low") !== "low") {
+              context.ui.toast.show({ message: "Activity summaries appear at Low transcript verbosity." })
+              return
+            }
+            const mounted = activities(view)
+            const saved = last.get(view.sessionID)
+            const activity = saved
+              ? mounted.find(({ id }) => id === saved)
+              : mounted.findLast(({ header, scroll }) => inViewport(header, scroll)) ?? mounted.at(-1)
+            const id = saved ?? activity?.id
+            if (!id) {
+              context.ui.toast.show({ message: "No activity summary is loaded in this part of the transcript." })
               return
             }
 
-            if (!inViewport(header, scroll)) scroll.scrollChildIntoView(header)
-            const event = new MouseEvent(header, {
-              type: "up",
-              button: 0,
-              x: header.x,
-              y: header.y,
-              modifiers: { shift: false, alt: false, ctrl: false },
-            })
-            // Call just the built-in disclosure, without moving focus or bubbling a synthetic click.
-            Object.assign(event, { currentTarget: header })
-            toggle.call(header, event)
-            remember(id, row)
+            const expanded = !view.groupExpanded(id, "activity")
+            if (activity && !inViewport(activity.header, activity.scroll)) {
+              activity.scroll.scrollChildIntoView(activity.header, { align: "start" })
+            }
+            view.setGroupExpanded(id, expanded, activity?.header)
+            last.set(view.sessionID, id)
+            if (!activity) {
+              context.ui.toast.show({ message: expanded ? "Activity summary expanded" : "Activity summary collapsed" })
+            }
           },
         },
       ],
@@ -128,17 +136,12 @@ export default Plugin.define({
     const onMouseUp: MouseUp = function (event) {
       previous?.call(this, event)
       if (event.button !== 0 || renderer.getSelection()?.getSelectedText()) return
-      const id = sessionID()
-      const scroll = id && transcript()
-      if (!id || !scroll) return
+      const view = currentView()
+      if (!view) return
       const path = new Set<Renderable>()
-      for (let node = event.target; node && node !== scroll; node = node.parent) {
-        path.add(node)
-        if (node.parent !== scroll) continue
-        const header = activityHeader(node)
-        if (header && path.has(header)) remember(id, node)
-        break
-      }
+      for (let node = event.target; node; node = node.parent) path.add(node)
+      const activity = activities(view).find(({ header }) => path.has(header))
+      if (activity) last.set(view.sessionID, activity.id)
     }
     root.onMouseUp = onMouseUp
     return () => {
