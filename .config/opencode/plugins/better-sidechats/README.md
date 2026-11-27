@@ -114,9 +114,9 @@ reaches the model with your next message there. Available while the main session
 
 ## Out of the session list
 
-Sidechats are archived sessions marked in their metadata. OpenCode's session list, its search, `opencode -c` and
-[better-sessions](https://github.com/pedro757/better-sessions) all skip archived sessions; the TUI still opens and
-prompts them like any session.
+Sidechats are archived sessions marked in their metadata. OpenCode's session list, its search and `opencode -c`
+skip archived sessions. [better-sessions](https://github.com/pedro757/better-sessions) also checks that marker, so
+sidechats stay hidden even if they are unarchived. The TUI still opens and prompts them like any session.
 
 ![Managing sidechats](https://raw.githubusercontent.com/pedro757/better-sidechats/main/media/manage.gif)
 

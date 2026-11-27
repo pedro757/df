@@ -6,6 +6,7 @@ import { createEffect, createRoot, on } from "solid-js"
 import { parseOptions } from "./src/config"
 import { InboxDialog, isInboxOpen, type DialogStart } from "./src/dialog"
 import { createInbox } from "./src/inbox"
+import { isSidechat } from "./src/model"
 import { toggleJump } from "./src/select"
 import { sessionTitle } from "./src/util"
 
@@ -16,7 +17,10 @@ export default Plugin.define({
     const data = context.data
     const currentRoot = () => {
       const route = context.ui.router.current()
-      return route.type === "session" ? data.session.root(route.sessionID) : undefined
+      if (route.type !== "session") return
+      const root = data.session.root(route.sessionID)
+      const session = data.session.get(root)
+      return session && !isSidechat(session) ? root : undefined
     }
     // The inbox owns effects and timers, so it lives in its own root. Keymap layers must not: they need
     // the host's context, which they get when created outside any plugin-owned root.

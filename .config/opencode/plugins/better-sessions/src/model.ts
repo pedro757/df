@@ -53,6 +53,17 @@ export interface SessionLike {
   }
 }
 
+/** Better Sidechats marks its sessions in metadata. Ordinary forks can inherit the marker. */
+export function isSidechat(
+  session: { readonly id: string; readonly metadata?: Readonly<Record<string, unknown>> } | undefined,
+): boolean {
+  if (!session) return false
+  const marker = session.metadata?.sidechat
+  if (!marker || typeof marker !== "object" || Array.isArray(marker)) return false
+  const { parentID, sessionID } = marker as Record<string, unknown>
+  return typeof parentID === "string" && parentID.length > 0 && sessionID === session.id
+}
+
 export interface Placement {
   readonly tab: Tab
   /** Settled by inactivity rather than by the user. */

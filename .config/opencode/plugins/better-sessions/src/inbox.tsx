@@ -5,6 +5,7 @@ import { createStore, reconcile } from "solid-js/store"
 import { readHostPins, type Options } from "./config"
 import {
   engagedBy,
+  isSidechat,
   place,
   settleBlocker,
   snoozeBlocker,
@@ -363,7 +364,7 @@ export function createInbox(context: Context, options: Options) {
     const existing = new Set(
       data.session
         .list()
-        .filter((session) => session.parentID === undefined)
+        .filter((session) => session.parentID === undefined && !isSidechat(session))
         .map((session) => session.id),
     )
     return pins()
@@ -386,6 +387,17 @@ export function createInbox(context: Context, options: Options) {
 
   // Snooze timers: move ended snoozes back to Active with a woke flag, and say so.
   const toasted = new Set<string>()
+  async function notifyWake(id: string) {
+    const session = data.session.get(id) ?? (await context.client.session.get({ sessionID: id }).catch(() => undefined))
+    if (closed || !session || isSidechat(session) || isSidechat(data.session.get(id))) return
+    context.ui.toast.show({
+      title: sessionTitle(session),
+      message: "Snooze ended. The session is back in Active",
+      variant: "info",
+      sessionID: id,
+    })
+  }
+
   function sweep(initial = false) {
     const time = Date.now()
     setNow(time)
@@ -410,13 +422,7 @@ export function createInbox(context: Context, options: Options) {
       if (toasted.has(key)) continue
       toasted.add(key)
       if (initial && time - value.until > WAKE_TOAST_WINDOW_MS) continue
-      const session = data.session.get(id)
-      context.ui.toast.show({
-        title: session ? sessionTitle(session) : undefined,
-        message: "Snooze ended. The session is back in Active",
-        variant: "info",
-        sessionID: id,
-      })
+      void notifyWake(id)
     }
   }
 

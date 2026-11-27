@@ -4,6 +4,7 @@ import {
   compareActive,
   compareSnoozed,
   engagedBy,
+  isSidechat,
   place,
   raisedHandWhileSnoozed,
   settleBlocker,
@@ -29,6 +30,14 @@ function session(input: Partial<SessionLike> & { updated?: number } = {}): Sessi
 
 const placeOf = (s: SessionLike, entry: Entry | undefined, signals = idle, days: number | null = 7) =>
   place({ session: s, entry, signals, now: NOW, autoSettleAfterDays: days })
+
+test("recognizes a sidechat by its own marker even when it is not archived", () => {
+  const metadata = { sidechat: { parentID: "ses_main", sessionID: "ses_side" } }
+  expect(isSidechat({ id: "ses_side", metadata })).toBe(true)
+  expect(isSidechat({ id: "ses_fork", metadata })).toBe(false)
+  expect(isSidechat({ id: "ses_main" })).toBe(false)
+  expect(isSidechat({ id: "ses_side", metadata: { sidechat: { sessionID: "ses_side" } } })).toBe(false)
+})
 
 describe("place", () => {
   test("new sessions are active", () => {

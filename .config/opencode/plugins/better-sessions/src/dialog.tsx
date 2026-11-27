@@ -24,6 +24,7 @@ import {
   compareSnoozed,
   compareUpdated,
   dayCategory,
+  isSidechat,
   place,
   TAB_LABEL,
   TABS,
@@ -192,18 +193,17 @@ export function InboxDialog(props: { inbox: Inbox; options: Options; start?: Dia
   })
 
   const sessions = createMemo(() => {
-    const byID = new Map<string, SessionInfo>()
-    const add = (session: SessionInfo) => {
-      if (session.parentID || deleted.has(session.id)) return
-      const live = data.session.get(session.id) ?? session
-      if (live.time.archived !== undefined) return
-      byID.set(session.id, live)
-    }
     // Results fetched for the other scope would show the wrong sessions until the new fetch lands.
     const result = searchResults.latest
-    if (result && !result.error && result.allProjects === allProjects()) result.sessions.forEach(add)
-    localSessions().forEach(add)
-    return [...byID.values()]
+    const fetched = result && !result.error && result.allProjects === allProjects() ? result.sessions : []
+    const byID = new Map(fetched.map((session) => [session.id, session]))
+    for (const session of localSessions()) if (!byID.has(session.id)) byID.set(session.id, session)
+    return [...byID.values()].flatMap((session) => {
+      // The cache and the list response can refresh at different times. Either can know about the sidechat first.
+      if (session.parentID || deleted.has(session.id) || isSidechat(session)) return []
+      const live = data.session.get(session.id) ?? session
+      return live.time.archived === undefined && !isSidechat(live) ? [live] : []
+    })
   })
 
   const searchState = createMemo(() => {
