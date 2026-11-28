@@ -21,15 +21,20 @@ m("t", "<C-h>", [[<Cmd>wincmd h<CR>]])
 m("t", "<C-j>", [[<Cmd>wincmd j<CR>]])
 m("t", "<C-k>", [[<Cmd>wincmd k<CR>]])
 m("t", "::", [[<C-\><C-n>:]])
+m("t", "<C-t>", ":TermNew cmd=fish<CR>", { silent = true, desc = "New Terminal" })
 m("n", "<leader>t", "<Cmd>TermSelect<CR>", { desc = "Select Terminal" })
-m({ "n", "t" }, "<C-t>", function()
+m("n", "<C-t>", function()
   local win = vim.api.nvim_get_current_win()
-  require("config.worktree").select_directory(function(dir)
+  local worktree = require("config.worktree")
+  worktree.select_directory(function(dir, picked)
     -- The picker closes asynchronously; replace the window that launched it.
     if not vim.api.nvim_win_is_valid(win) then
       return
     end
     vim.api.nvim_set_current_win(win)
+    if picked then
+      worktree.switch_to(dir)
+    end
     require("ergoterm").Terminal:new({
       cmd = "fish",
       dir = vim.fn.fnameescape(dir),

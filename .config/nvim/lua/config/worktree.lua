@@ -245,6 +245,16 @@ local function get_current_root(cwd, opts)
   end
 end
 
+function M.switch_to(path)
+  local current_root = get_current_root(vim.fn.getcwd())
+  if path == current_root then
+    return
+  end
+  vim.cmd.tcd(path)
+  vim.cmd.clearjumps()
+  sync_listed_buffers(current_root, path)
+end
+
 local function prioritize_current(worktrees, current_root)
   for i, worktree in ipairs(worktrees) do
     if worktree.path == current_root then
@@ -276,15 +286,7 @@ function M.select_directory(on_choice, picker_opts)
     return
   end
 
-  local current_root = get_current_root(cwd, opts)
-  prioritize_current(worktrees, current_root)
-  vim.ui.select(worktrees, {
-    prompt = picker_opts.prompt or "Terminal worktree",
-    format_item = function(worktree)
-      local marker = worktree.path == current_root and "* " or ""
-      return marker .. worktree.branch .. "  " .. display_path(worktree.path)
-    end,
-  }, function(worktree)
+  local function choose(worktree)
     if not worktree then
       return
     end
@@ -293,7 +295,22 @@ function M.select_directory(on_choice, picker_opts)
       return
     end
     on_choice(worktree.path, true)
-  end)
+  end
+
+  if picker_opts.skip_single and #worktrees == 1 then
+    choose(worktrees[1])
+    return
+  end
+
+  local current_root = get_current_root(cwd, opts)
+  prioritize_current(worktrees, current_root)
+  vim.ui.select(worktrees, {
+    prompt = picker_opts.prompt or "Terminal worktree",
+    format_item = function(worktree)
+      local marker = worktree.path == current_root and "* " or ""
+      return marker .. worktree.branch .. "  " .. display_path(worktree.path)
+    end,
+  }, choose)
 end
 
 function M.open_menu()
@@ -431,9 +448,7 @@ function M.open_menu()
       if item.path ~= current_root then
         -- Let Snacks finish closing its buffers before syncing the editor.
         vim.schedule(function()
-          vim.cmd.tcd(item.path)
-          vim.cmd.clearjumps()
-          sync_listed_buffers(current_root, item.path)
+          M.switch_to(item.path)
         end)
       end
     end,

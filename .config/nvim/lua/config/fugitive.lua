@@ -4,7 +4,8 @@ function M.select_status()
   local win = vim.api.nvim_get_current_win()
   local git_dir = vim.fn.FugitiveGitDir()
   local root = vim.fn.FugitiveWorkTree(git_dir)
-  require("config.worktree").select_directory(function(dir, picked)
+  local worktree = require("config.worktree")
+  worktree.select_directory(function(dir, picked)
     if not vim.api.nvim_win_is_valid(win) then
       return
     end
@@ -15,6 +16,10 @@ function M.select_status()
     if target_git_dir == "" then
       vim.notify("No Git repository found for Fugitive.", vim.log.levels.WARN)
       return
+    end
+
+    if picked then
+      worktree.switch_to(dir)
     end
 
     -- Edit the status buffer directly so Fugitive cannot jump to an existing
@@ -29,6 +34,7 @@ function M.select_status()
   end, {
     cwd = type(root) == "string" and root ~= "" and root or nil,
     prompt = "Fugitive worktree",
+    skip_single = true,
   })
 end
 
