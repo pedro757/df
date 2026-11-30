@@ -498,6 +498,20 @@ return {
               input = { keys = { ["<C-c>"] = { "cancel", mode = { "n", "i" } } } },
               list = { keys = { ["<C-c>"] = "cancel" } },
             },
+            kinds = {
+              ergoterm = {
+                actions = {
+                  new_terminal = function(picker)
+                    picker:close()
+                    vim.schedule(require("config.terminal").new_in_worktree)
+                  end,
+                },
+                win = {
+                  input = { keys = { ["<c-n>"] = { "new_terminal", mode = { "n", "i" }, desc = "New Terminal" } } },
+                  list = { keys = { ["<c-n>"] = { "new_terminal", desc = "New Terminal" } } },
+                },
+              },
+            },
           },
         },
         win = {
