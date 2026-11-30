@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -167,16 +168,72 @@ def open_in_editor(socket, tab, address, path, switch_to, new_root):
     return 0
 
 
-def main():
-    if len(sys.argv) != 2:
-        return 2
-    path = Path(sys.argv[1]).absolute()
+def install_desktop_overrides():
+    applications = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "applications"
+    system_data = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
+    system_apps = [Path(directory) / "applications" for directory in system_data.split(":") if directory]
+    entries = {
+        "org.neovim.nvim.desktop": "nvim-workspace-open %F",
+        "omarchy-launch-editor.desktop": "nvim-workspace-open --omarchy %f",
+    }
+    applications.mkdir(parents=True, exist_ok=True)
+    for name, command in entries.items():
+        destination = applications / name
+        sources = [destination, *(directory / name for directory in system_apps)]
+        if name == "omarchy-launch-editor.desktop":
+            sources.append(Path("/usr/share/omarchy/applications") / name)
+        source = next((candidate for candidate in sources if candidate.is_file()), None)
+        if source is None:
+            continue
+        original = source.read_text()
+        section, header, contents = original.partition("[Desktop Entry]\n")
+        if not header:
+            raise ValueError(f"Missing Desktop Entry in {source}")
+        main_entry, separator, actions = contents.partition("\n[")
+        main_entry = re.sub(r"^Exec=.*$", f"Exec={command}", main_entry, flags=re.MULTILINE)
+        main_entry = re.sub(r"^Terminal=.*$", "Terminal=false", main_entry, flags=re.MULTILINE)
+        updated = section + header + main_entry + separator + actions
+        if source == destination:
+            if updated == original:
+                continue
+            backup = destination.with_suffix(".desktop.before-workspace-open")
+            if not backup.exists():
+                shutil.copy2(destination, backup)
+        destination.write_text(updated)
+    if shutil.which("update-desktop-database"):
+        subprocess.run(["update-desktop-database", applications], check=True)
+
+
+def open_file(filename):
+    path = Path(filename).absolute()
     target_root, target_repo = repository(path.parent)
     match = running_editor(target_root, target_repo)
     if not match:
         return report_error("No running Neovim instance on the current Hyprland workspace.")
     _, socket, tab, address, switch_to, new_root = match
     return open_in_editor(socket, tab, address, path, switch_to, new_root)
+
+
+def main():
+    args = sys.argv[1:]
+    if args == ["--install"]:
+        install_desktop_overrides()
+        return 0
+    if args[:1] == ["--omarchy"]:
+        args = args[1:]
+        try:
+            selected = run(["omarchy", "default", "editor"]) if args else None
+        except (OSError, subprocess.TimeoutExpired):
+            selected = None
+        if not selected or selected.returncode != 0 or selected.stdout.strip() != "nvim":
+            os.execlp("omarchy-launch-editor", "omarchy-launch-editor", *args)
+    if not args:
+        os.execlp("xdg-terminal-exec", "xdg-terminal-exec", "nvim")
+    for filename in args:
+        status = open_file(filename)
+        if status:
+            return status
+    return 0
 
 
 if __name__ == "__main__":
