@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Neovim (reuse workspace)
+Exec=nvim-workspace-open %f
+Icon=nvim
+Terminal=false
+NoDisplay=true
+MimeType=text/javascript;application/x-tiled-tsx;

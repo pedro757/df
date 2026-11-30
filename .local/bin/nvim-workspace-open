@@ -1,0 +1,183 @@
+#!/usr/bin/python3
+"""Reuse a running Neovim only on the active Hyprland workspace."""
+
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+
+
+NVIM_TABS = """luaeval('{
+  pid = vim.fn.getpid(),
+  current = vim.api.nvim_get_current_tabpage(),
+  tabs = vim.tbl_map(function(tab)
+    return { id = tab, directory = vim.fn.getcwd(vim.api.nvim_tabpage_get_win(tab)) }
+  end, vim.api.nvim_list_tabpages())
+}')"""
+
+OPEN_FILE = """
+local path, tab, switch_to, new_root = unpack(_A)
+vim.api.nvim_set_current_tabpage(tab)
+if switch_to ~= "" then
+  require("config.worktree").switch_to(switch_to)
+elseif new_root ~= "" then
+  vim.cmd.tabnew()
+  vim.cmd.tcd({ args = { new_root } })
+end
+
+local buffer = vim.fn.bufadd(path)
+for _, window in ipairs(vim.fn.win_findbuf(buffer)) do
+  if vim.api.nvim_win_get_tabpage(window) == vim.api.nvim_get_current_tabpage() then
+    vim.api.nvim_set_current_win(window)
+    return 1
+  end
+end
+vim.bo[buffer].buflisted = true
+if vim.bo.buftype ~= "" or (vim.bo.modified and not vim.o.hidden) then
+  vim.cmd.sbuffer(tostring(buffer))
+else
+  vim.api.nvim_set_current_buf(buffer)
+end
+return 1
+"""
+
+
+def run(args, timeout=1, **kwargs):
+    return subprocess.run(args, capture_output=True, text=True, timeout=timeout, **kwargs)
+
+
+def read_json(args):
+    try:
+        result = run(args)
+        if result.returncode == 0:
+            return json.loads(result.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+    return None
+
+
+def repository(directory):
+    env = os.environ.copy()
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"):
+        env.pop(key, None)
+    try:
+        result = run(
+            ["git", "-C", directory, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"],
+            env=env,
+        )
+        if result.returncode == 0:
+            root, common = result.stdout.rstrip("\n").rsplit("\n", 1)
+            return Path(root).resolve(), Path(common).resolve()
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+    return None, None
+
+
+def ancestors(pid):
+    while pid > 1:
+        yield pid
+        try:
+            status = Path(f"/proc/{pid}/status").read_text()
+            pid = int(next(line.split()[1] for line in status.splitlines() if line.startswith("PPid:")))
+        except (OSError, StopIteration, ValueError):
+            return
+
+
+def neovim_sockets():
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    sockets = set(Path(runtime).glob("nvim.*.*")) if runtime else set()
+    if os.environ.get("NVIM"):
+        sockets.add(Path(os.environ["NVIM"]))
+    for socket in sorted(sockets):
+        try:
+            info = socket.lstat()
+        except OSError:
+            continue
+        if info.st_uid == os.getuid() and stat.S_ISSOCK(info.st_mode):
+            yield socket
+
+
+def running_editor(target_root, target_repo):
+    active = read_json(["hyprctl", "-j", "activewindow"]) or {}
+    workspace = active.get("workspace") or read_json(["hyprctl", "-j", "activeworkspace"]) or {}
+    workspace_id = workspace.get("id")
+    if workspace_id is None:
+        return None
+
+    windows = [
+        window
+        for window in read_json(["hyprctl", "-j", "clients"]) or []
+        if window.get("mapped") and not window.get("hidden")
+        and (window.get("workspace") or {}).get("id") == workspace_id
+    ]
+    matches = []
+    for socket in neovim_sockets():
+        editor = read_json(["nvim", "--server", socket, "--remote-expr", f"json_encode({NVIM_TABS})"])
+        if not editor:
+            continue
+        lineage = set(ancestors(editor["pid"]))
+        terminals = [window for window in windows if window["pid"] in lineage]
+        if not terminals:
+            continue
+        for tab in editor["tabs"]:
+            root, repo = repository(tab["directory"])
+            related = target_repo is not None and target_repo == repo
+            for window in terminals:
+                score = (
+                    not related,
+                    root != target_root,
+                    tab["id"] != editor["current"],
+                    window.get("focusHistoryID", 9999),
+                )
+                switch_to = target_root if related and root != target_root else None
+                new_root = target_root if not related else None
+                matches.append((score, socket, tab["id"], window["address"], switch_to, new_root))
+    return min(matches, key=lambda match: match[0], default=None)
+
+
+def report_error(message):
+    print(message, file=sys.stderr)
+    try:
+        run(["notify-send", "Could not open file in Neovim", "--", message])
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return 1
+
+
+def open_in_editor(socket, tab, address, path, switch_to, new_root):
+    args = json.dumps([str(path), tab, str(switch_to or ""), str(new_root or "")], ensure_ascii=False)
+    # Quote JSON as a Vim string; paths are passed to Lua as data.
+    payload = args.replace("'", "''")
+    expr = f"luaeval('(function() {OPEN_FILE} end)()', json_decode('{payload}'))"
+    try:
+        result = run(["nvim", "--server", socket, "--remote-expr", expr], timeout=8)
+        if result.returncode != 0 or result.stdout.strip() != "1":
+            raise RuntimeError(result.stderr.strip() or "Neovim did not open the file.")
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+        return report_error(str(error))
+
+    if re.fullmatch(r"0x[0-9a-fA-F]+", address):
+        try:
+            run(["hyprctl", "eval", f'hl.dispatch(hl.dsp.focus({{ window = "address:{address}" }}))'])
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return 0
+
+
+def main():
+    if len(sys.argv) != 2:
+        return 2
+    path = Path(sys.argv[1]).absolute()
+    target_root, target_repo = repository(path.parent)
+    match = running_editor(target_root, target_repo)
+    if not match:
+        return report_error("No running Neovim instance on the current Hyprland workspace.")
+    _, socket, tab, address, switch_to, new_root = match
+    return open_in_editor(socket, tab, address, path, switch_to, new_root)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
