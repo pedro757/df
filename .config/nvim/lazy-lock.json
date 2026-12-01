@@ -43,6 +43,7 @@
   "vim-abolish": { "branch": "master", "commit": "dcbfe065297d31823561ba787f51056c147aa682" },
   "vim-characterize": { "branch": "master", "commit": "a8bffac6cead6b2869d939ecad06312b187a4c79" },
   "vim-eunuch": { "branch": "master", "commit": "929490937745cd96130d3e7948f762f0aa403314" },
+  "vim-fugitive": { "branch": "fix-staged-inline-worktree-jump", "commit": "d16d7ccb0f2f2ce27b9dcf7738040e9e54eef297" },
   "vim-grepper": { "branch": "master", "commit": "74284df0abf7c3f9d57e3416129dbeeba36dc86b" },
   "vim-obsession": { "branch": "master", "commit": "dad3b5a1f9b661e27cb77fc69308287349d3cf30" },
   "vim-repeat": { "branch": "master", "commit": "65846025c15494983dafe5e3b46c8f88ab2e9635" },

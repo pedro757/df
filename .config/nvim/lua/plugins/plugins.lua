@@ -49,8 +49,8 @@ return {
     dependencies = { "nvim-tree/nvim-web-devicons" },
   },
   {
-    dir = "/home/pedro/Documents/vim-fugitive",
-    name = "vim-fugitive",
+    "pedro757/vim-fugitive",
+    branch = "fix-staged-inline-worktree-jump",
   },
   "tpope/vim-repeat",
   "tpope/vim-sleuth",
