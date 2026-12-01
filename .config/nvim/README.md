@@ -15,7 +15,7 @@ nvim-workspace-open --install
 The overrides keep your existing `xdg-open` defaults. If a file's default is
 Neovim (directly or via Omarchy's editor), the handler reuses Neovim on the
 active Hyprland workspace and switches linked Git worktrees like `<leader>gw`.
-If no Neovim is running on that workspace, it reports an error.
+If no Neovim is running on that workspace, it opens a new Neovim there.
 
 If TSX currently opens in a browser, explicitly associate its detected MIME
 types with Neovim reuse:

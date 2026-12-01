@@ -204,22 +204,13 @@ def install_desktop_overrides():
         subprocess.run(["update-desktop-database", applications], check=True)
 
 
-def open_file(filename):
-    path = Path(filename).absolute()
-    target_root, target_repo = repository(path.parent)
-    match = running_editor(target_root, target_repo)
-    if not match:
-        return report_error("No running Neovim instance on the current Hyprland workspace.")
-    _, socket, tab, address, switch_to, new_root = match
-    return open_in_editor(socket, tab, address, path, switch_to, new_root)
-
-
 def main():
     args = sys.argv[1:]
     if args == ["--install"]:
         install_desktop_overrides()
         return 0
-    if args[:1] == ["--omarchy"]:
+    use_omarchy = args[:1] == ["--omarchy"]
+    if use_omarchy:
         args = args[1:]
         try:
             selected = run(["omarchy", "default", "editor"]) if args else None
@@ -229,8 +220,17 @@ def main():
             os.execlp("omarchy-launch-editor", "omarchy-launch-editor", *args)
     if not args:
         os.execlp("xdg-terminal-exec", "xdg-terminal-exec", "nvim")
-    for filename in args:
-        status = open_file(filename)
+    paths = [Path(filename).absolute() for filename in args]
+    for index, path in enumerate(paths):
+        target_root, target_repo = repository(path.parent)
+        match = running_editor(target_root, target_repo)
+        if not match:
+            remaining = paths[index:]
+            if use_omarchy:
+                os.execlp("omarchy-launch-editor", "omarchy-launch-editor", *remaining)
+            os.execlp("xdg-terminal-exec", "xdg-terminal-exec", "nvim", "--", *remaining)
+        _, socket, tab, address, switch_to, new_root = match
+        status = open_in_editor(socket, tab, address, path, switch_to, new_root)
         if status:
             return status
     return 0
