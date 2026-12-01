@@ -39,8 +39,34 @@ o.bind("SUPER + V", "Universal paste", function()
   end, { timeout = 50, type = "oneshot" })
 end)
 
-hl.unbind("SUPER + Q")
-o.bind("SUPER + Q", nil, hl.dsp.layout("colresize -conf"))
+o.rebind("SUPER + Q", "Toggle column width (50% / 100%)", function()
+  local window = hl.get_active_window()
+  local layout = window and window.layout
+  if not layout or not layout.column then
+    return
+  end
+
+  hl.dispatch(hl.dsp.layout("colresize +conf"))
+  if window.layout.column.width ~= 0.5 then
+    return
+  end
+
+  -- Reset the viewport when two half-width columns fit exactly (Hyprland #15309).
+  local has_neighbor = false
+  for _, other in ipairs(window.workspace:get_windows()) do
+    local other_layout = other.layout
+    local column = other_layout and other_layout.column
+    if column then
+      if column.index > 1 or column.width ~= 0.5 then
+        return
+      end
+      has_neighbor = has_neighbor or column.index ~= layout.column.index
+    end
+  end
+  if has_neighbor then
+    hl.dispatch(hl.dsp.layout("fit all"))
+  end
+end)
 o.rebind("SUPER + R", "Omacast launcher", hl.dsp.global("omacast:toggle"), { submap_universal = true })
 
 for _, key in ipairs({ "H", "J", "K", "L" }) do

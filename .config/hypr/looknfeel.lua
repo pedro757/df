@@ -24,6 +24,7 @@ hl.config({
   },
   scrolling = {
     column_width = 0.5,
+    explicit_column_widths = "0.5, 1.0",
   },
   cursor = {
     warp_on_change_workspace = 0,
