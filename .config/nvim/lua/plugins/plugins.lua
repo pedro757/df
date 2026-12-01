@@ -501,14 +501,33 @@ return {
             kinds = {
               ergoterm = {
                 actions = {
+                  delete_terminal = function(picker, item)
+                    require("config.terminal").delete_selected(picker, item)
+                  end,
                   new_terminal = function(picker)
                     picker:close()
                     vim.schedule(require("config.terminal").new_in_worktree)
                   end,
                 },
+                transform = function(item)
+                  return require("config.terminal").is_registered(item)
+                end,
+                on_change = function(picker, item)
+                  require("config.terminal").reset_delete_confirmation(picker, item)
+                end,
                 win = {
-                  input = { keys = { ["<c-n>"] = { "new_terminal", mode = { "n", "i" }, desc = "New Terminal" } } },
-                  list = { keys = { ["<c-n>"] = { "new_terminal", desc = "New Terminal" } } },
+                  input = {
+                    keys = {
+                      ["<c-n>"] = { "new_terminal", mode = { "n", "i" }, desc = "New Terminal" },
+                      ["<c-x>"] = { "delete_terminal", mode = { "n", "i" }, desc = "Delete Terminal (press twice)" },
+                    },
+                  },
+                  list = {
+                    keys = {
+                      ["<c-n>"] = { "new_terminal", desc = "New Terminal" },
+                      ["<c-x>"] = { "delete_terminal", desc = "Delete Terminal (press twice)" },
+                    },
+                  },
                 },
               },
             },
@@ -671,39 +690,19 @@ return {
     "pedro757/ergoterm.nvim",
     branch = "worktree-terminal-picker",
     config = function()
-      require("ergoterm").setup({})
-
       local terms = require("ergoterm")
+      terms.setup({})
 
-      local firstTerm = terms.Terminal:new({
-        name = "1",
-        cmd = "fish",
-      })
-      local secondTerm = terms.Terminal:new({
-        name = "2",
-        cmd = "fish",
-      })
-      local thirdTerm = terms.Terminal:new({
-        name = "3",
-        cmd = "fish",
-      })
-      local fourthTerm = terms.Terminal:new({
-        name = "4",
-        cmd = "fish",
-      })
-
-      vim.keymap.set({ "n", "t" }, "<C-1>", function()
-        firstTerm:toggle()
-      end, { desc = "First Terminal" })
-      vim.keymap.set({ "n", "t" }, "<C-2>", function()
-        secondTerm:toggle()
-      end, { desc = "Second Terminal" })
-      vim.keymap.set({ "n", "t" }, "<C-3>", function()
-        thirdTerm:toggle()
-      end, { desc = "Third Terminal" })
-      vim.keymap.set({ "n", "t" }, "<C-4>", function()
-        fourthTerm:toggle()
-      end, { desc = "Fourth Terminal" })
+      for slot, label in ipairs({ "First", "Second", "Third", "Fourth" }) do
+        local opts = { name = tostring(slot), cmd = "fish" }
+        local term = terms.Terminal:new(opts)
+        vim.keymap.set({ "n", "t" }, "<C-" .. slot .. ">", function()
+          if terms.get(term.id) ~= term then
+            term = terms.Terminal:new(opts)
+          end
+          term:toggle()
+        end, { desc = label .. " Terminal" })
+      end
     end,
   },
   {
