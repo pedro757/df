@@ -161,6 +161,19 @@ rl.on("line", (line) => {
     case "session/prompt": {
       currentSession = params.sessionId
       const text = params.prompt[0]?.text
+      if (text?.startsWith("Pasted first line")) {
+        if (text.trimEnd() !== "Pasted first line\nPasted second line\nPasted third line")
+          throw Error("The multiline paste was not forwarded intact")
+        chunk("agent_message_chunk", "All pasted lines reached Antigravity")
+        return result(id, { stopReason: "end_turn" })
+      }
+      const image = params.prompt.find((block) => block.type === "image")
+      if (image) {
+        if (image.mimeType !== "image/png" || Buffer.from(image.data, "base64").subarray(0, 8).toString("hex") !== "89504e470d0a1a0a")
+          throw Error("Expected a PNG image in the ACP prompt")
+        chunk("agent_message_chunk", "Pasted image reached Antigravity")
+        return result(id, { stopReason: "end_turn" })
+      }
       if (exerciseUpgrades) {
         if (text?.endsWith("Trigger vanished session")) {
           if (!vanishedOnce) {

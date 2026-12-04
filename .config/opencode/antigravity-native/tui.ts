@@ -27,6 +27,12 @@ export default Plugin.define({
     keepModelSelection(ctx, providerID)
     const session = ctx.client.session
     const prompt = session.prompt
+    type ComposerPrompt = (input: Parameters<typeof prompt>[0] & {
+      gate?: Promise<unknown>
+      prepare?: () => Promise<unknown>
+    }) => ReturnType<typeof prompt>
+    const composer = ctx.data.session as typeof ctx.data.session & { prompt?: ComposerPrompt }
+    const submit = composer.prompt
     let pending: { text: string; sessionID?: string; forkOf?: string; expires: number } | undefined
     const lifetime = new AbortController()
     const questionSync = new Map<string, Promise<void>>()
@@ -304,15 +310,23 @@ export default Plugin.define({
       ],
     }))
 
-    // withMediaRefs copies the methods off this same SDK object. Keep the native
-    // optimistic composer path and only tag its next matching prompt request.
+    // The native composer supplies its model-commit callback here, after expanding
+    // paste chips and collecting attachments. Keep its optimistic submission path.
+    const forwardComposer: ComposerPrompt | undefined = submit && ((input) => {
+      if (!input.prepare || ctx.ui.model.current()?.providerID !== providerID) return submit(input)
+      return submit({ ...input, metadata: { ...input.metadata, [interactive]: true } })
+    })
+    if (forwardComposer) composer.prompt = forwardComposer
+
+    // Side-chat commands submit to their new fork through the SDK directly.
+    // Older TUIs without the composer hook also use this request match.
     const forward: typeof prompt = (input, options) => {
       const key = pending
       if (
         (key && key.expires >= Date.now() && key.text === input.text &&
           (key.forkOf ? ctx.data.session.get(input.sessionID)?.fork?.sessionID === key.forkOf
             : !key.sessionID || key.sessionID === input.sessionID)) ||
-        (input.delivery === "queue" && ctx.ui.model.current()?.providerID === providerID)
+        (!submit && input.delivery === "queue" && ctx.ui.model.current()?.providerID === providerID)
       ) {
         pending = undefined
         return prompt({ ...input, metadata: { ...input.metadata, [interactive]: true } }, options)
@@ -328,16 +342,16 @@ export default Plugin.define({
       const route = ctx.ui.router.current()
       if (route.type !== "home" && route.type !== "session") return
       if (ctx.ui.model.current()?.providerID !== providerID) return
-      // The native composer supplies both plainText and its paste-aware
-      // clipboard handler; unrelated text inputs don't have both.
       const editor = ctx.renderer.currentFocusedRenderable as
-        | { plainText?: string; getClipboardText?: unknown }
+        | { plainText?: string; getClipboardText?: (text: string) => string }
         | null | undefined
       if (typeof editor?.getClipboardText !== "function" || editor.plainText === undefined) return
       const origin = route.type === "session" ? route.sessionID : undefined
-      const sideQuestion = origin && /^\/(?:side|btw)\s+(.+)\s*$/s.exec(editor.plainText)?.[1]?.trim()
+      const text = editor.getClipboardText(editor.plainText)
+      const sideQuestion = origin && /^\/(?:side|btw)\s+(.+)\s*$/s.exec(text)?.[1]?.trim()
+      if (submit && !sideQuestion) return
       pending = {
-        text: sideQuestion || editor.plainText,
+        text: sideQuestion || text,
         sessionID: sideQuestion ? undefined : origin,
         forkOf: sideQuestion ? origin : undefined,
         expires: Date.now() + 10_000,
@@ -353,6 +367,7 @@ export default Plugin.define({
       offBackground()
       pending = undefined
       ctx.renderer.keyInput.off("keypress", enter)
+      if (submit && composer.prompt === forwardComposer) composer.prompt = submit
       if (session.prompt === forward) session.prompt = prompt
     }
   },

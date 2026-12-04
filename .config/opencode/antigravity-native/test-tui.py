@@ -1,6 +1,7 @@
 """Smoke-test the native composer and transcript in an isolated tmux server."""
 
 import argparse
+import base64
 import json
 from pathlib import Path
 import shlex
@@ -58,6 +59,11 @@ def send(text):
     keys("-l", text)
     wait(text)
     keys("Enter")
+
+
+def paste(text):
+    subprocess.run([*tmux, "load-buffer", "-"], input=text, text=True, check=True)
+    tm("paste-buffer", "-p", "-r", "-d", "-t", "smoke")
 
 
 settings = {"plugins": [str(here)]}
@@ -464,8 +470,18 @@ try:
             wait("Edit mock.txt")
             keys("Escape")
             wait("Mock edit denied")
-            send("Second message")
-            wait("Mock reply: Second message")
+            paste("Pasted first line\nPasted second line\nPasted third line")
+            wait("[Pasted ~3 lines]")
+            keys("Enter")
+            wait("All pasted lines reached Antigravity")
+            image = project / "paste-fixture.png"
+            image.write_bytes(base64.b64decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+            ))
+            paste(str(image))
+            wait("[Image 1]")
+            keys("Enter")
+            wait("Pasted image reached Antigravity")
             send("/models")
             wait("Search models")
             keys("-l", "Third-party model")
