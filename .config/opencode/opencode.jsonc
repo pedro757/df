@@ -7,7 +7,7 @@
     "antigravity": {
       "description": "Use Google Antigravity for an explicitly requested coding task.",
       "mode": "subagent",
-      "model": "antigravity-acp/gemini-3.8-flash"
+      "model": "antigravity-acp/gemini-4-hydrogen"
     },
     "title": {
       "model": "openai/gpt-6-luna"
@@ -17,6 +17,9 @@
   "permissions": [
     { "action": "shell", "resource": "*", "effect": "allow" },
     { "action": "shell", "resource": "rm -rf /", "effect": "deny" }
+  ],
+  "policies": [
+    { "action": "provider.use", "resource": "openrouter", "effect": "deny" }
   ],
   "providers": {
     "openrouter": {
