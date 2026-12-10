@@ -151,15 +151,14 @@ au({ "TextYankPost", "TextPutPost" }, {
   group = HighlightYank,
 })
 
-local StopNewlineComments = aug("StopNewlineComments", clear)
+local ManualFormatting = aug("ManualFormatting", clear)
 
-au("BufEnter", {
+au({ "BufEnter", "FileType" }, {
   callback = function()
-    vim.opt.formatoptions:remove("c")
-    vim.opt.formatoptions:remove("r")
-    vim.opt.formatoptions:remove("o")
+    -- Keep the formatting width for manual use without inserting breaks while typing.
+    vim.opt_local.formatoptions:remove({ "a", "c", "o", "r", "t" })
   end,
-  group = StopNewlineComments,
+  group = ManualFormatting,
 })
 
 local TrimSpaces = aug("TrimSpaces", clear)
