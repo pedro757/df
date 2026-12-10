@@ -12,6 +12,7 @@ return {
       options = {
         wrap = true,
         linebreak = true,
+        colorcolumn = "",
         number = false,
         relativenumber = false,
       },
