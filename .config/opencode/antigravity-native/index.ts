@@ -1264,7 +1264,69 @@ export default Plugin.define({
   },
 })
 
-type ToolCall = { id: string; name: string; input: unknown; content?: unknown; rawOutput?: unknown; done: boolean }
+type ToolCall = {
+  id: string
+  name?: string
+  title?: string
+  kind?: string
+  locations?: Array<{ path?: string; line?: number | null }>
+  input?: unknown
+  content?: unknown
+  rawOutput?: unknown
+  mcp?: boolean
+  done: boolean
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}
+}
+
+function lineNumber(value: unknown) {
+  return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined
+}
+
+function displayTool(call: ToolCall) {
+  const name = call.name || call.title || "Antigravity tool"
+  const input = asRecord(call.input)
+  if (call.mcp) {
+    // An MCP tool can advertise a built-in name or kind without being a file read or shell command.
+    const displayName = ["read", "shell", "bash"].includes(name) ? `mcp_${name}` : name
+    return { name: displayName, input: call.input }
+  }
+
+  const location = call.locations?.[0]
+  const path = text(input.path) || text(input.Path) || text(input.filePath) || text(location?.path)
+  if (name === "read_file" || name === "read" || (call.kind === "read" && path)) {
+    const offset = lineNumber(input.offset) ?? lineNumber(input.StartLine) ?? lineNumber(location?.line)
+    const end = lineNumber(input.EndLine)
+    const start = offset ?? 1
+    const limit = lineNumber(input.limit) ?? (end !== undefined && end >= start ? end - start + 1 : undefined)
+    return { name: "read", input: { ...input, path: path || undefined, offset, limit } }
+  }
+
+  const command = text(input.command) || text(input.CommandLine)
+  if (name === "run_command" || name === "shell" || name === "bash" || (call.kind === "execute" && command)) {
+    const workdir = text(input.workdir) || text(input.Cwd)
+    return { name: "shell", input: { ...input, command: command || undefined, workdir: workdir || undefined } }
+  }
+
+  return { name, input: call.input }
+}
+
+function shellOutput(content: unknown) {
+  if (typeof content === "string") return content
+  if (!Array.isArray(content)) {
+    const output = asRecord(content).output
+    return typeof output === "string" ? output : undefined
+  }
+  const lines: string[] = []
+  for (const part of content) {
+    if (part?.type !== "content" || part.content?.type !== "text" || typeof part.content.text !== "string") return
+    lines.push(part.content.text)
+  }
+  return lines.join("\n")
+}
+
 function render(controller: ReadableStreamDefaultController<LanguageModelV3StreamPart>) {
   const calls = new Map<string, ToolCall>()
   let contextUsage: ContextUsage | undefined
@@ -1282,10 +1344,13 @@ function render(controller: ReadableStreamDefaultController<LanguageModelV3Strea
   function settle(call: ToolCall, state: string, content?: unknown) {
     if (call.done) return
     call.done = true
-    send({ type: "tool-call", toolCallId: call.id, toolName: call.name, input: JSON.stringify(call.input ?? {}), providerExecuted: true })
+    const { name, input } = displayTool(call)
+    const output = name === "shell" ? shellOutput(content) : undefined
+    const fallback = { status: state, ...(content === undefined ? {} : { content }) }
+    send({ type: "tool-call", toolCallId: call.id, toolName: name, input: JSON.stringify(input ?? {}), providerExecuted: true })
     send({
-      type: "tool-result", toolCallId: call.id, toolName: call.name,
-      result: { status: state, ...(content === undefined ? {} : { content }) },
+      type: "tool-result", toolCallId: call.id, toolName: name,
+      result: state === "completed" ? output ?? fallback : output || fallback,
       isError: state !== "completed",
     })
   }
@@ -1298,11 +1363,14 @@ function render(controller: ReadableStreamDefaultController<LanguageModelV3Strea
         sessionUpdate?: string
         content?: unknown
         toolCallId?: string
-        name?: string
-        title?: string
+        name?: string | null
+        title?: string | null
+        kind?: string | null
+        locations?: ToolCall["locations"] | null
         rawInput?: unknown
         rawOutput?: unknown
         status?: string
+        _meta?: { is_mcp_tool_call?: boolean }
       }
       const type = update.sessionUpdate
       if (type === "usage_update") {
@@ -1322,17 +1390,21 @@ function render(controller: ReadableStreamDefaultController<LanguageModelV3Strea
         return
       }
       if ((type !== "tool_call" && type !== "tool_call_update") || !update.toolCallId) return
-      end()
       const id = update.toolCallId
-      const nextName = text(update.name || update.title)
-      const call = calls.get(id) ?? { id, name: nextName || "Antigravity tool", input: update.rawInput, done: false }
+      const call: ToolCall = calls.get(id) ?? { id, done: false }
+      if (call.done) return
+      end()
       calls.set(id, call)
-      if (nextName) call.name = nextName
-      if (update.rawInput !== undefined) call.input = update.rawInput
-      if (update.content !== undefined && (!Array.isArray(update.content) || update.content.length > 0 || call.content === undefined)) {
+      if (update.name) call.name = update.name
+      if (update.title) call.title = update.title
+      if (update.kind) call.kind = update.kind
+      if (update.locations?.length) call.locations = update.locations
+      if (update._meta?.is_mcp_tool_call) call.mcp = true
+      if (update.rawInput != null) call.input = update.rawInput
+      if (update.content != null && (!Array.isArray(update.content) || update.content.length > 0 || call.content === undefined)) {
         call.content = update.content
       }
-      if (update.rawOutput !== undefined) call.rawOutput = update.rawOutput
+      if (update.rawOutput != null) call.rawOutput = update.rawOutput
       if (update.status === "completed" || update.status === "failed" || update.status === "cancelled") {
         const hasContent = call.content !== undefined && (!Array.isArray(call.content) || call.content.length > 0)
         settle(call, update.status, hasContent ? call.content : call.rawOutput)

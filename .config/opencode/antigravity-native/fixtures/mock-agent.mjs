@@ -174,6 +174,41 @@ rl.on("line", (line) => {
         chunk("agent_message_chunk", "Pasted image reached Antigravity")
         return result(id, { stopReason: "end_turn" })
       }
+      if (text === "Check activity summary") {
+        update({
+          sessionUpdate: "tool_call", toolCallId: "read-fixture", name: "read_file", kind: "read",
+          status: "in_progress", rawInput: { Path: "fixture.txt", StartLine: 2, EndLine: 4 },
+        })
+        update({
+          sessionUpdate: "tool_call_update", toolCallId: "read-fixture", title: "Finished reading fixture",
+          status: "completed", rawInput: null, rawOutput: "Fixture contents",
+        })
+        chunk("agent_thought_chunk", "**Checking activity**")
+        update({ sessionUpdate: "tool_call_update", toolCallId: "read-fixture", status: "completed" })
+        chunk("agent_thought_chunk", "\nThe fixture has been read.")
+        update({
+          sessionUpdate: "tool_call", toolCallId: "another-read", kind: "read", title: "Read second fixture",
+          locations: [{ path: "second.txt" }], status: "completed",
+        })
+        update({
+          sessionUpdate: "tool_call", toolCallId: "command-fixture", name: "run_command", kind: "execute",
+          rawInput: { CommandLine: "printf 'example\\n'" }, status: "in_progress",
+        })
+        update({
+          sessionUpdate: "tool_call_update", toolCallId: "command-fixture", status: "completed",
+          content: [{ type: "content", content: { type: "text", text: "Antigravity command output" } }],
+        })
+        update({
+          sessionUpdate: "tool_call", toolCallId: "mcp-read-fixture", name: "read", kind: "read",
+          rawInput: { path: "remote resource" }, _meta: { is_mcp_tool_call: true }, status: "completed",
+        })
+        update({
+          sessionUpdate: "tool_call", toolCallId: "generic-fixture", name: "lookup_fixture", kind: "other",
+          status: "completed",
+        })
+        chunk("agent_message_chunk", "Activity summary fixture complete")
+        return result(id, { stopReason: "end_turn" })
+      }
       if (exerciseUpgrades) {
         if (text?.endsWith("Trigger vanished session")) {
           if (!vanishedOnce) {

@@ -122,6 +122,8 @@ env = {
     "XDG_DATA_HOME": str(project / "data"),
     "XDG_STATE_HOME": str(project / "state"),
 }
+if not any(value for name, value in vars(args).items() if name != "checkout"):
+    env["OPENCODE_CLI_CONFIG_CONTENT"] = json.dumps({"session": {"verbosity": "low"}})
 if not args.real_catalog:
     env["OPENCODE_ANTIGRAVITY_PATH"] = str(here / "fixtures/mock-agent.mjs")
 if args.fork:
@@ -459,6 +461,10 @@ try:
     elif not args.real_catalog and not args.subagent:
         send("Hello native")
         wait("Mock reply: Hello native")
+        if not args.full_access:
+            send("Check activity summary")
+            wait("Activity summary fixture complete")
+            wait("1 command, 1 thought, 2 reads, 2 tools")
         send("Approve mock")
         if args.full_access:
             wait("Mock edit approved without prompting")
