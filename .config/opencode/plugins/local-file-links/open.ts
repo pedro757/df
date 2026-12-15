@@ -46,7 +46,7 @@ async function wslPath(flag: "-aw" | "-au", target: string) {
   return stdout.replace(/\r?\n$/, "")
 }
 
-export async function openLocalFile(target: string) {
+export async function openLocalFile(target: string, position?: { line: number; column: number }) {
   const local = wsl && /^[a-z]:[\\/]/i.test(target) ? await wslPath("-au", target) : target
   const canonical = await realpath(local)
   if (windows && !windowsLocalPath(canonical)) throw new Error("This link points outside the local filesystem.")
@@ -97,5 +97,8 @@ export async function openLocalFile(target: string) {
     }
   }
   if (executable) throw new Error("This link points to an executable file.")
+  if (position && info.isFile() && process.platform === "linux" && !wsl) {
+    return launch("nvim-workspace-open", ["--goto", `${position.line}:${position.column}`, canonical])
+  }
   return launch(process.platform === "darwin" ? "/usr/bin/open" : "xdg-open", [canonical])
 }

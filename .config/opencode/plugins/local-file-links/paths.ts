@@ -91,6 +91,15 @@ export function resolveFilePath(
   return paths.resolve(base, target)
 }
 
+export function filePosition(value: string) {
+  const match = /(?::([1-9]\d*)(?::([1-9]\d*))?:?|#L([1-9]\d*)(?:C([1-9]\d*))?(?:-L?\d+)?)$/i.exec(value)
+  if (!match) return { path: value }
+  const line = Number(match[1] ?? match[3])
+  const column = Number(match[2] ?? match[4] ?? 1)
+  if (line > 2147483647 || column > 2147483647) return { path: value }
+  return { path: value.slice(0, match.index), position: { line, column } }
+}
+
 // Use the logical line so terminal wrapping never splits the filename.
 export function barePathAt(
   line: string,
@@ -102,8 +111,9 @@ export function barePathAt(
   for (const match of line.matchAll(tokens)) {
     const quoted = match[1] ?? match[2] ?? match[3]
     const token = quoted ?? match[0].replace(/[.,;!]+$/, "")
-    if (!/^file:\/\//i.test(token) && scheme.test(token) && !drivePath.test(token)) continue
-    if (!token.includes("/") && !(windows && token.includes("\\"))) continue
+    const { path, position } = filePosition(token)
+    if (!/^file:\/\//i.test(path) && scheme.test(path) && !drivePath.test(path)) continue
+    if (!position && !token.includes("/") && !(windows && token.includes("\\"))) continue
     const start = width(line.slice(0, match.index)) + (quoted ? 1 : 0)
     if (column < start || column >= start + width(token)) continue
     const windowsPath = drivePath.test(token) || (windows && !token.includes("/"))

@@ -2,7 +2,7 @@ import { Plugin } from "@opencode/plugin/tui"
 import { MarkdownRenderable, TextBufferRenderable, type MouseEvent, type Renderable } from "@opentui/core"
 import { onCleanup, onMount } from "solid-js"
 import { openLocalFile, wsl } from "./open"
-import { barePathAt, isWebLink, resolveFilePath } from "./paths"
+import { barePathAt, filePosition, isWebLink, resolveFilePath } from "./paths"
 
 type MouseHandler = (this: Renderable, event: MouseEvent) => void
 
@@ -44,8 +44,11 @@ export default Plugin.define({
       if (route.type === "session") return context.data.session.get(route.sessionID)?.location.directory
       return context.location?.directory ?? process.cwd()
     }
-    const open = (target: string, silentMissing = false) => {
-      void openLocalFile(target).catch((error: NodeJS.ErrnoException) => {
+    const open = (value: string, silentMissing = false) => {
+      const { path, position } = filePosition(value)
+      const target = resolveFilePath(path, base(), { wsl, href: !silentMissing })
+      if (!target) return
+      void openLocalFile(target, position).catch((error: NodeJS.ErrnoException) => {
         const missing = error.code === "ENOENT" || error.code === "ENOTDIR"
         // Only an actual file makes a bare string clickable.
         if (missing && silentMissing) return
@@ -80,14 +83,12 @@ export default Plugin.define({
                 if (href) return
               } else if (href) {
                 if (!isWebLink(href)) {
-                  const target = resolveFilePath(href, base(), { wsl })
-                  if (target) open(target)
+                  open(href)
                   return
                 }
               } else if (context.ui.router.current().type === "session") {
                 const value = bareHref(event)
-                const target = value && resolveFilePath(value, base(), { wsl, href: false })
-                if (target) open(target, true)
+                if (value) open(value, true)
               }
             }
             previous.call(this, event)

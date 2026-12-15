@@ -20,7 +20,14 @@ NVIM_TABS = """luaeval('{
 }')"""
 
 OPEN_FILE = """
-local path, tab, switch_to, new_root = unpack(_A)
+local path, tab, switch_to, new_root, line, column = unpack(_A)
+local function finish()
+  if line > 0 then
+    vim.fn.cursor(line, column)
+    vim.cmd("normal! zvzz")
+  end
+  return 1
+end
 vim.api.nvim_set_current_tabpage(tab)
 if switch_to ~= "" then
   require("config.worktree").switch_to(switch_to)
@@ -33,7 +40,7 @@ local buffer = vim.fn.bufadd(path)
 for _, window in ipairs(vim.fn.win_findbuf(buffer)) do
   if vim.api.nvim_win_get_tabpage(window) == vim.api.nvim_get_current_tabpage() then
     vim.api.nvim_set_current_win(window)
-    return 1
+    return finish()
   end
 end
 vim.bo[buffer].buflisted = true
@@ -42,7 +49,7 @@ if vim.bo.buftype ~= "" or (vim.bo.modified and not vim.o.hidden) then
 else
   vim.api.nvim_set_current_buf(buffer)
 end
-return 1
+return finish()
 """
 
 
@@ -148,8 +155,8 @@ def report_error(message):
     return 1
 
 
-def open_in_editor(socket, tab, address, path, switch_to, new_root):
-    args = json.dumps([str(path), tab, str(switch_to or ""), str(new_root or "")], ensure_ascii=False)
+def open_in_editor(socket, tab, address, path, switch_to, new_root, line=0, column=1):
+    args = json.dumps([str(path), tab, str(switch_to or ""), str(new_root or ""), line, column], ensure_ascii=False)
     # Quote JSON as a Vim string; paths are passed to Lua as data.
     payload = args.replace("'", "''")
     expr = f"luaeval('(function() {OPEN_FILE} end)()', json_decode('{payload}'))"
@@ -206,6 +213,12 @@ def install_desktop_overrides():
 
 def main():
     args = sys.argv[1:]
+    line, column = 0, 1
+    if args[:1] == ["--goto"]:
+        if len(args) != 3 or not re.fullmatch(r"[1-9][0-9]*:[1-9][0-9]*", args[1]):
+            return report_error("Expected --goto LINE:COLUMN FILE")
+        line, column = map(int, args[1].split(":"))
+        args = args[2:]
     if args == ["--install"]:
         install_desktop_overrides()
         return 0
@@ -228,9 +241,10 @@ def main():
             remaining = paths[index:]
             if use_omarchy:
                 os.execlp("omarchy-launch-editor", "omarchy-launch-editor", *remaining)
-            os.execlp("xdg-terminal-exec", "xdg-terminal-exec", "nvim", "--", *remaining)
+            jump = [f"+call cursor({line},{column})", "+normal! zvzz"] if line else []
+            os.execlp("xdg-terminal-exec", "xdg-terminal-exec", "nvim", *jump, "--", *remaining)
         _, socket, tab, address, switch_to, new_root = match
-        status = open_in_editor(socket, tab, address, path, switch_to, new_root)
+        status = open_in_editor(socket, tab, address, path, switch_to, new_root, line, column)
         if status:
             return status
     return 0

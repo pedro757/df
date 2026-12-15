@@ -1,8 +1,20 @@
 import { expect, test } from "bun:test"
-import { barePathAt, isWebLink, resolveFilePath } from "./paths"
+import { barePathAt, filePosition, isWebLink, resolveFilePath } from "./paths"
 
 const posix = { windows: false }
 const windows = { windows: true }
+
+test("keeps line and column when resolving local references", () => {
+  const token = barePathAt("see tui.tsx:37:4.", 14, Bun.stringWidth)
+  expect(token).toBe("tui.tsx:37:4")
+  expect(filePosition(token!)).toEqual({ path: "tui.tsx", position: { line: 37, column: 4 } })
+  expect(filePosition("src/a.ts:42")).toEqual({ path: "src/a.ts", position: { line: 42, column: 1 } })
+  const link = filePosition("file:///tmp/my%20file.ts#L12-L18")
+  expect(resolveFilePath(link.path, undefined, posix)).toBe("/tmp/my file.ts")
+  expect(link.position).toEqual({ line: 12, column: 1 })
+  expect(filePosition("src/a.ts#heading").position).toBeUndefined()
+  expect(barePathAt("https://example.com:443", 10, Bun.stringWidth)).toBeUndefined()
+})
 
 test("handles escaped absolute and session-relative Markdown paths", () => {
   expect(resolveFilePath("/tmp/caf%C3%A9%20notes%23test.md?preview#top", undefined, posix)).toBe(
