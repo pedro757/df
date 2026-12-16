@@ -15,6 +15,7 @@ const anyObject = { type: "object", additionalProperties: true } as const
 export const Antigravity = Rpc.define({
   id: "antigravity-native",
   methods: {
+    nativeEnter: { input: optionalSession, output: result },
     status: { input: session, output: anyObject },
     questions: { input: { type: "object" }, output: anyObject },
     stop: { input: session, output: result },

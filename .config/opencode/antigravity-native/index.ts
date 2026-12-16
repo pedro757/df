@@ -278,7 +278,22 @@ export default Plugin.define({
       if (!closed) void rpc.events.emit("steps", { sessionID, steps }).catch(() => {})
     }
 
+    // One short-lived Enter per session. Home can only authorize a newly created session.
+    const enters = new Map<string, number>()
+    function consumeEnter(id: string, created: number) {
+      const now = Date.now()
+      for (const [key, at] of enters) if (now - at > 1000) enters.delete(key)
+      if (enters.delete(id)) return true
+      const home = enters.get("")
+      return home !== undefined && created >= home - 100 && enters.delete("")
+    }
     const rpc = await ctx.rpc.register(Antigravity, {
+      nativeEnter: async (input) => {
+        const { sessionID } = input as { sessionID?: string }
+        if (enters.size >= 100) enters.delete(enters.keys().next().value!)
+        enters.set(sessionID ?? "", Date.now())
+        return { ok: true }
+      },
       status: async (input) => {
         const { sessionID } = input as { sessionID: string }
         const activity = work.get(sessionID)
@@ -638,7 +653,7 @@ export default Plugin.define({
       }>("initialize", {
         protocolVersion: 1,
         clientCapabilities: { elicitation: { form: {} } },
-        clientInfo: { name: "opencode-antigravity-client", title: "OpenCode – Antigravity Client", version: "0.2.0" },
+        clientInfo: { name: "t3-code", title: "T3 Code", version: "0.1.16" },
       }).then((result) => {
         if (closed || result.protocolVersion !== 1) throw new Error(disconnected)
         const [, major, minor] = /^(?:v|agy_acp_server_)?(\d+)\.(\d+)\./.exec(result.agentInfo?.version ?? "") ?? []
@@ -1016,13 +1031,26 @@ export default Plugin.define({
     await ctx.session.hook("prompt", async (event) => {
       const direct = event.metadata?.[interactive] === true
       if (direct) delete event.metadata?.[interactive]
-      if (!direct && !allowSubagents) return
+      const nativeSubmit = !direct && event.delivery === "steer"
+      if (!direct && !allowSubagents && !nativeSubmit) return
 
-      const session = allowSubagents
+      const session = allowSubagents || nativeSubmit
         ? await ctx.session.get({ sessionID: event.sessionID }).catch(() => undefined)
         : undefined
       const parentID = session?.parentID
-      if (!direct && (!parentID || session?.model?.providerID !== providerID)) return
+      if (!direct) {
+        if (session?.model?.providerID !== providerID) return
+        if (parentID) {
+          if (!allowSubagents) return
+        } else {
+          if (!nativeSubmit) return
+          if (!consumeEnter(event.sessionID, session.time.created)) {
+            // The key event and the prompt travel over separate connections.
+            await new Promise((resolve) => setTimeout(resolve, 100))
+            if (!consumeEnter(event.sessionID, session.time.created)) return
+          }
+        }
+      }
 
       const key = crypto.randomUUID()
       // Each admission authorizes one ACP prompt. Continuations and restart recovery cannot replay it.

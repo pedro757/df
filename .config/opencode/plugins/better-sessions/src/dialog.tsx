@@ -87,7 +87,6 @@ export function InboxDialog(props: { inbox: Inbox; options: Options; start?: Dia
   const [view, setView] = createSignal<View>(
     props.start ? { type: "snooze", sessionIDs: [props.start.sessionID], standalone: true } : { type: "list" },
   )
-  const [tab, setTab] = createSignal<Tab>("active")
   const [filter, setFilter] = createSignal("")
   const [search, setSearch] = createDebouncedSignal("", 150)
   const [toDelete, setToDelete] = createSignal<string>()
@@ -106,8 +105,9 @@ export function InboxDialog(props: { inbox: Inbox; options: Options; start?: Dia
   const route = () => context.ui.router.current()
   const currentSessionID = createMemo(() => {
     const value = route()
-    return value.type === "session" ? value.sessionID : undefined
+    return value.type === "session" ? data.session.root(value.sessionID) : undefined
   })
+  const [tab, setTab] = createSignal<Tab>("active")
   const pickerLocation = (): LocationRef => {
     const value = route()
     return (
@@ -685,7 +685,6 @@ export function InboxDialog(props: { inbox: Inbox; options: Options; start?: Dia
         <Select<string>
           title="Sessions"
           searchInTitle
-          focusCurrent={false}
           titleView={
             <box flexDirection="row">
               <text fg={theme().text.base} attributes={TextAttributes.BOLD}>

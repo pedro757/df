@@ -343,6 +343,19 @@ export default Plugin.define({
       if (event.ctrl || event.meta || event.shift || event.option || event.super || event.defaultPrevented) return
       const route = ctx.ui.router.current()
       if (route.type !== "home" && route.type !== "session") return
+      // The Rust composer posts directly, outside both JS prompt wrappers.
+      // On Home it may not expose the selected model until it creates the session.
+      if (process.argv[1]?.endsWith("/host.ts") && !submit) {
+        if (ctx.keymap.mode.current() !== "base") return
+        const provider = ctx.ui.model.current()?.providerID
+        if (provider && provider !== providerID) return
+        const id = route.type === "session" ? route.sessionID : undefined
+        const location = (id && ctx.data.session.get(id)?.location) || ctx.location
+        void client().nativeEnter({ sessionID: id }, { location }).catch(() => {
+          ctx.ui.toast.show({ message: "Could not register Antigravity submission", variant: "warning" })
+        })
+        return
+      }
       if (ctx.ui.model.current()?.providerID !== providerID) return
       const editor = ctx.renderer.currentFocusedRenderable as
         | { plainText?: string; getClipboardText?: (text: string) => string }
