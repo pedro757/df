@@ -5,13 +5,24 @@ import { useTerminalDimensions } from "@opentui/solid"
 import { batch, createEffect, createMemo, createResource, createSignal, onCleanup } from "solid-js"
 import type { CliConfig, Keybinds } from "./config"
 import type { Inbox } from "./inbox"
-import { compareActive, compareSnoozed, compareUpdated, dayCategory, wakeCategory, TABS, TAB_LABEL, type Tab } from "./model"
+import { compareActive, compareSnoozed, dayCategory, wakeCategory, TABS, TAB_LABEL, type Tab } from "./model"
+import { settledRows } from "../../../plugins/better-sessions/src/settled"
 import { keyHelp, nativeKeys } from "./native-keys"
 import { assignJumpLabels, halfPage } from "./navigate"
 import { snoozeTimeLeft } from "./snooze"
 import { createDebouncedSignal, errorMessage, sessionTitle, truncate } from "./util"
 
 export type PickerPosition = { tab: Tab; search: string; selectedID?: string }
+
+// Native and the terminal disagree on cell widths for mixed Gujarati/Devanagari
+// words with spacing marks. Elide only those words, never the stored/search title.
+function displayTitle(session: SessionInfo) {
+  return sessionTitle(session).replace(/[\p{L}\p{M}]+/gu, (word) =>
+    /\p{Script=Gujarati}/u.test(word) && /\p{Script=Devanagari}/u.test(word) && /\p{Mc}/u.test(word)
+      ? "…"
+      : word,
+  )
+}
 
 export function NativeSessionDialog(props: {
   sessions: readonly SessionInfo[]
@@ -82,13 +93,13 @@ export function NativeSessionDialog(props: {
       })
     return {
       active: rows.filter((row) => row.tab === "active").sort(compareActive),
-      settled: rows.filter((row) => row.tab === "settled").sort(compareUpdated),
+      settled: settledRows(rows.filter((row) => row.tab === "settled"), pinsEnabled() ? props.inbox.pins() : []),
       snoozed: rows.filter((row) => row.tab === "snoozed").sort(compareSnoozed),
     }
   })
   const rows = createMemo(() => {
     const items = groups()[tab()]
-    if (!pinsEnabled()) return items
+    if (tab() === "settled" || !pinsEnabled()) return items
     const ranks = new Map(props.inbox.pins().map((id, index) => [id, index]))
     return [...items].sort((left, right) =>
       (ranks.get(left.session.id) ?? Infinity) - (ranks.get(right.session.id) ?? Infinity),
@@ -364,7 +375,7 @@ export function NativeSessionDialog(props: {
                     </text>}
               </box>
               <text flexGrow={1} flexShrink={1} minWidth={0} wrapMode="none" truncate fg={theme.text.base}>
-                {pendingDelete ? `Press ${keys.delete} again to confirm` : sessionTitle(row.session)}
+                {pendingDelete ? `Press ${keys.delete} again to confirm` : displayTitle(row.session)}
               </text>
               <text flexShrink={0} fg={theme.text.muted}>{detail}</text>
             </box>

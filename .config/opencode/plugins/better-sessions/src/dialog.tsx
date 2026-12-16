@@ -22,7 +22,6 @@ import type { Inbox } from "./inbox"
 import {
   compareActive,
   compareSnoozed,
-  compareUpdated,
   dayCategory,
   isSidechat,
   place,
@@ -35,6 +34,7 @@ import {
 } from "./model"
 import { KeybindingsHelp, type HelpGroup } from "./help"
 import { Select, typedCharacter, type SelectAction, type SelectOption } from "./select"
+import { settledRows } from "./settled"
 import { formatWake, pickSnoozePreset, resolveCustomSnooze, resolveSnoozePresets, snoozeTimeLeft } from "./snooze"
 import { DIALOG_LIST_INSET, Prompt, statusGutter, useDialogTheme } from "./ui"
 import { createDebouncedSignal, errorMessage, projectName, sessionTitle, truncate } from "./util"
@@ -219,9 +219,10 @@ export function InboxDialog(props: { inbox: Inbox; options: Options; start?: Dia
     return { message: query ? "No sessions found" : `No ${TAB_LABEL[tab()].toLowerCase()} sessions`, error: false }
   })
 
+  const pinsEnabled = () => !context.ui.tabs.enabled()
   const rows = createMemo((): Row[] => {
     const at = inbox.clock()
-    return sessions().map((session) => {
+    const items = sessions().map((session) => {
       const signals = inbox.signals(session.id)
       return {
         session,
@@ -235,6 +236,11 @@ export function InboxDialog(props: { inbox: Inbox; options: Options; start?: Dia
         }),
       }
     })
+    const settled = items.filter((row) => row.placement.tab === "settled")
+    return [
+      ...items.filter((row) => row.placement.tab !== "settled"),
+      ...settledRows(settled, pinsEnabled() ? inbox.pins() : []),
+    ]
   })
 
   const counts = createMemo(() => {
@@ -250,7 +256,6 @@ export function InboxDialog(props: { inbox: Inbox; options: Options; start?: Dia
     return result
   })
 
-  const pinsEnabled = () => !context.ui.tabs.enabled()
   const deleteKey = () => context.keymap.shortcuts("better_sessions.delete")[0] ?? keys.delete
   const helpKey = () => {
     const bound = [...new Set(context.keymap.shortcuts("better_sessions.help"))]
@@ -390,7 +395,7 @@ export function InboxDialog(props: { inbox: Inbox; options: Options; start?: Dia
           .map((row) => option(row, wakeCategory(row.until ?? at, at))),
       ]
     }
-    return [...head, ...rest.sort(compareUpdated).map((row) => option(row, dayCategory(row.session.time.updated, at)))]
+    return [...head, ...rest.map((row) => option(row, dayCategory(row.session.time.updated, at)))]
   })
 
   function cycle(direction: 1 | -1) {
