@@ -82,7 +82,7 @@ export default Plugin.define({
         id: "better_sessions.settle.current",
         title: "Settle session and switch to next active",
         group: "Session",
-        bind: "ctrl+e",
+        bind: "ctrl+f",
         palette: true,
         enabled: () => !isInboxOpen() && currentPlacement() !== undefined && currentPlacement()?.tab !== "settled",
         run: settle,

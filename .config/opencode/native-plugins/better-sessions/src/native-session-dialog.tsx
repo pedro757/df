@@ -59,11 +59,9 @@ export function NativeSessionDialog(props: {
   const [selected, setSelected] = createSignal(0)
   const [selectedID, setSelectedID] = createSignal(props.position.selectedID)
   const [first, setFirst] = createSignal(0)
-  // Native can remount the first dialog while loading session data. Focus only the live input.
-  function focusSearch(input: InputRenderable) {
-    const timer = setTimeout(() => input.focus(), 0)
-    onCleanup(() => clearTimeout(timer))
-  }
+  // Native discards pending views while loading the first session list. Only
+  // the mounted search box receives a layout event from the Rust renderer.
+  let searchInput: InputRenderable | undefined
   let list: ScrollBoxRenderable | undefined
   const [jump, setJump] = createSignal<ReadonlyMap<string, string>>()
   const [deleting, setDeleting] = createSignal<string>()
@@ -272,9 +270,9 @@ export function NativeSessionDialog(props: {
   return (
     <box flexDirection="column" gap={1}>
       <box flexDirection="row" paddingLeft={4} paddingRight={3} gap={2}>
-        <box position="relative" flexGrow={1} height={1} minWidth={0}>
+        <box position="relative" flexGrow={1} height={1} minWidth={0} onSizeChange={() => searchInput?.focus()}>
           <input
-            ref={focusSearch}
+            ref={(input: InputRenderable) => { searchInput = input }}
             position="absolute"
             width="100%"
             height={1}
