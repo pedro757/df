@@ -196,7 +196,9 @@ rl.on("line", (line) => {
         })
         update({
           sessionUpdate: "tool_call_update", toolCallId: "command-fixture", status: "completed",
-          content: [{ type: "content", content: { type: "text", text: "Antigravity command output" } }],
+          content: [{ type: "content", content: {
+            type: "text", text: "Command exited with code 0.\n\nCommand output:\ntotal 512K\r\nliteral \\n and \\r\r\n",
+          } }],
         })
         update({
           sessionUpdate: "tool_call", toolCallId: "edit-fixture", name: "edit_file", kind: "edit",

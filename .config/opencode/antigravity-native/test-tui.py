@@ -473,7 +473,12 @@ try:
             # Expand the native activity summary, then check the diff gutter and both versions.
             keys("-l", f"\x1b[<0;{column};{row}M\x1b[<0;{column};{row}m")
             wait("- before")
-            wait("+ after")
+            screen = wait("+ after")
+            output = [line.strip(" ┃") for line in screen.splitlines()]
+            start = output.index("Command exited with code 0.")
+            assert output[start:start + 5] == [
+                "Command exited with code 0.", "", "Command output:", "total 512K", r"literal \n and \r",
+            ], screen
         send("Approve mock")
         if args.full_access:
             wait("Mock edit approved without prompting")

@@ -4,7 +4,7 @@ import { registerContextFooter } from "./context-footer"
 import { keepModelSelection } from "./model-selection"
 import { questionSource, type NativeQuestion } from "./questions"
 import { Antigravity, type AgySessionInfo, type AuthMethod, type CommandInfo, type ModeInfo, type Work } from "./rpc"
-import { registerTranscriptDiffs } from "./transcript-diffs"
+import { registerTranscriptTools } from "./transcript-tools"
 
 const providerID = "antigravity-acp"
 const interactive = "antigravity-acp/interactive"
@@ -25,7 +25,7 @@ export default Plugin.define({
   id: "local.antigravity-native",
   setup(ctx) {
     const offFooter = registerContextFooter(ctx, providerID)
-    const offDiffs = registerTranscriptDiffs(ctx, providerID)
+    const offTools = registerTranscriptTools(ctx, providerID)
     keepModelSelection(ctx, providerID)
     const session = ctx.client.session
     const prompt = session.prompt
@@ -377,7 +377,7 @@ export default Plugin.define({
     return () => {
       lifetime.abort()
       offFooter()
-      offDiffs()
+      offTools()
       off()
       offConnected()
       offBackground()
